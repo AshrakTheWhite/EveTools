@@ -422,11 +422,11 @@ export function createApp(config) {
   });
   app.use('/api',(req,res,next)=>{if(!req.inspect)groupEnrolment.schedule(req.session.user_id);next();});
   fittingImportRoutes(app,{db,eve,cat});
-  netAssetValueRoutes(app,{db,eve,cat});
   fittingWorkbenchRoutes(app,{db,eve,cat,simulate:config.fittingSimulator});
   sitePageRoutes(app,{db,config});
   discordRoutes(app,{discord,config,audit:(req,action,target)=>installation.audit(req,action,target,'discord')});
   const marketPI=jitaPricing(db,eve,true);
+  netAssetValueRoutes(app,{db,eve,cat,jitaQuotes:marketPI});
   const services=servicePluginRoutes(app,{db,config,cat,jitaQuotes:marketPI,contracts:()=>corp.contracts({ttl:300000}),structures:()=>corp.snapshot()});
   const servicePluginStates=async req=>({...services.pluginStates(req),timerboard:await timerboard.visible(req)});
   db.exec('CREATE TABLE IF NOT EXISTS contributor_groups (kind TEXT PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES access_groups(id) ON DELETE CASCADE)');

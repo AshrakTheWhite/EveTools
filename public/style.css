@@ -2053,17 +2053,14 @@ tbody>tr:nth-child(even):not(:hover):not(.contract-outstanding):not(.recruit-dan
 
 .corp-wallet-analytics .wallet-overview{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.corp-wallet-analytics>.panel{padding:8px 10px;margin:8px 0}.corp-wallet-analytics .wallet-preset-bar label{display:flex;align-items:center;gap:5px;font-size:11px}.corp-wallet-analytics .wallet-preset-bar select{min-height:26px;padding:4px 6px;font-size:11px}.corp-wallet-analytics>.muted{font-size:11px;margin:6px 0}
 /* Wealth · Net asset value */
-.nav-page{min-width:0}.nav-page>.panel{margin:8px 0}.nav-hero{padding:14px 16px}.nav-eyebrow{letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.nav-big{font-size:calc(32px * var(--font-scale,1));font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0}.nav-sub{margin:0 0 10px;color:var(--muted)}
-.nav-delta{font-weight:600}.nav-delta.up{color:var(--green)}.nav-delta.down{color:#ff8a8a}
-.nav-bar{display:block;width:100%;height:14px;border-radius:4px;overflow:hidden;background:var(--line)}
-.nav-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:8px 0 10px;font-size:calc(12px * var(--font-scale,1))}.nav-legend small{color:var(--muted)}
-.nav-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
-.nav-part-wallets{fill:var(--purple);background:var(--purple)}.nav-part-assets{fill:#6fb7ff;background:#6fb7ff}.nav-part-ships_fitted{fill:var(--green);background:var(--green)}
-.nav-part-sell_orders{fill:#f0c25e;background:#f0c25e}.nav-part-buy_escrow{fill:#ef8f6a;background:#ef8f6a}.nav-part-contracts{fill:#d68be8;background:#d68be8}.nav-part-in_production{fill:var(--muted);background:var(--muted)}
-.nav-chart{display:block;width:100%;max-height:170px;margin:6px 0}.nav-chart-line{fill:none;stroke:var(--purple);stroke-width:2}.nav-chart-area{fill:var(--purple);opacity:.12}.nav-chart text{fill:var(--muted);font-size:11px}
-.nav-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:6px}.nav-actions small{color:var(--muted)}
-.nav-fold>summary{cursor:pointer;font-weight:600}.nav-fold>summary small,.nav-subfold>summary small{font-weight:400;color:var(--muted);margin-left:6px}.nav-subfold{margin-top:8px}.nav-subfold>summary{cursor:pointer}
-.nav-note{color:var(--muted);font-size:calc(12px * var(--font-scale,1));margin:6px 0}.nav-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:8px 0}
-.nav-table td,.nav-table th{white-space:nowrap}.nav-type-icon{width:20px;height:20px;vertical-align:middle;margin-right:4px}
-@media(max-width:650px){.nav-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.nav-big{font-size:calc(26px * var(--font-scale,1))}}
+.wealth-page{min-width:0}.wealth-page>.panel{margin:8px 0}
+.wealth-big{font-size:calc(30px * var(--font-scale,1));font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0}
+.wealth-delta{font-weight:600}.wealth-delta.up{color:var(--green)}.wealth-delta.down{color:#ff8a8a}
+.wealth-bar{display:block;width:100%;height:14px;border-radius:4px;overflow:hidden;background:var(--line)}
+.wealth-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:8px 0 10px;font-size:calc(12px * var(--font-scale,1))}.wealth-legend small{color:var(--muted)}
+.wealth-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.wealth-part-wallets{fill:var(--purple);background:var(--purple)}.wealth-part-assets{fill:#6fb7ff;background:#6fb7ff}.wealth-part-ships_fitted{fill:var(--green);background:var(--green)}
+.wealth-part-sell_orders{fill:#f0c25e;background:#f0c25e}.wealth-part-buy_escrow{fill:#ef8f6a;background:#ef8f6a}.wealth-part-contracts{fill:#d68be8;background:#d68be8}.wealth-part-in_production{fill:var(--muted);background:var(--muted)}
+.wealth-chart{display:block;width:100%;max-height:170px;margin:6px 0}.wealth-chart-line{fill:none;stroke:var(--purple);stroke-width:2}.wealth-chart-area{fill:var(--purple);opacity:.12}.wealth-chart text{fill:var(--muted);font-size:11px}
+.wealth-page details>summary{cursor:pointer}.wealth-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:8px 0}.wealth-type-icon{width:20px;height:20px;vertical-align:middle;margin-right:4px}
+@media(max-width:650px){.wealth-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.wealth-big{font-size:calc(24px * var(--font-scale,1))}}

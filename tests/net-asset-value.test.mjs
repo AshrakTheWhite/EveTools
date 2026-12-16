@@ -4,8 +4,12 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,JITA_STATION} from '../lib/net-asset-value.mjs';
-import {netAssetValueView,breakdownBar,historyChart,iskShort} from '../public/net-asset-value-view.mjs';
+import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService} from '../lib/net-asset-value.mjs';
+import {netAssetValueView,breakdownBar,historyChart,compactIsk} from '../public/net-asset-value-view.mjs';
+import {jitaPricing} from '../lib/pi.mjs';
+const JITA_STATION=60003760;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const helpers={esc,num:v=>v==null?'—':Number(v).toLocaleString('en-GB'),date:v=>v?new Date(v).toISOString():'Not synced',empty:(t,x='')=>`<div class="empty"><strong>${esc(t)}</strong>${esc(x)}</div>`,table:(h,r)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.join('')}</table>`};
 
 // Fictional catalogue: 10 Tritanium-like mineral, 20 ship hull, 21 module, 30 blueprint, 40 PLEX, 41 injector, 50 implant, 60 rare item.
 const TYPES={10:{name:'Test Mineral',category_id:4},20:{name:'Test Hull',category_id:6},21:{name:'Test Module',category_id:7},30:{name:'Test Blueprint',category_id:9},
@@ -107,10 +111,12 @@ test('snapshots become pilots with coverage',()=>{
  assert.deepEqual(chars[1].coverage,{});
 });
 
+// Fake ESI behind the real shared Jita reader (pi.mjs jitaPricing), so the service is tested with the code it uses in production.
 function fakeEve(book){
  const calls=[];
- return {calls,async request(path){calls.push(path);const id=Number(new URL('https://x'+path).searchParams.get('type_id'));if(!book[id])throw Object.assign(Error('down'),{status:503});return {data:book[id],pages:1,expires:Date.now()+300000};},
-  async publicGet(path){calls.push(path);const id=Number(new URL('https://x'+path).searchParams.get('type_id'));return [{date:new Date().toISOString().slice(0,10),volume:id===60?50:1e9}];}};
+ const id=path=>Number(new URL('https://x'+path).searchParams.get('type_id'));
+ return {calls,async request(path){calls.push(path);if(!book[id(path)])throw Object.assign(Error('down'),{status:503});return {data:book[id(path)],pages:1,expires:Date.now()+300000};},
+  async publicGet(path){calls.push(path);return [{date:new Date().toISOString().slice(0,10),volume:1e9}];}};
 }
 
 test('service prices from Jita, caches results and saves a daily history point',async()=>{
@@ -124,7 +130,7 @@ test('service prices from Jita, caches results and saves a daily history point',
   const order=(price,buy,location=JITA_STATION)=>({type_id:10,price,is_buy_order:buy,volume_remain:10,location_id:location});
   const eve=fakeEve({10:[order(5,true),order(4,true),order(9,true,123),order(6,false),order(7,false)]});
   const cat={type};
-  const service=netAssetValueService(db,eve,cat);
+  const service=netAssetValueService(db,eve,cat,jitaPricing(db,eve,true));
   const first=service.read(1,101);
   assert.equal(first.nav,null);assert.equal(first.refreshing,true);
   await service.wait(1);
@@ -135,8 +141,8 @@ test('service prices from Jita, caches results and saves a daily history point',
   assert.equal(second.history[0].total,1500);
   const before=eve.calls.length;
   await service.compute(1,101);
-  assert.equal(eve.calls.length,before,'prices come from the hour-long cache');
-  const html=netAssetValueView(second);
+  assert.equal(eve.calls.length,before,'prices come from the shared Jita cache');
+  const html=netAssetValueView(second,helpers);
   assert.match(html,/Net asset value/);assert.match(html,/Alpha/);assert.match(html,/Jita IV - Moon 4/);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
@@ -148,21 +154,21 @@ test('a failed price read does not write a falsely low history point',async()=>{
   db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
   const snap=(kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
   snap('assets',{items:[{item_id:1,type_id:10,quantity:100,root_location_id:JITA_STATION}],locations:{}});snap('wallet',{balance:1000});
-  const service=netAssetValueService(db,fakeEve({}),{type});
+  const eve=fakeEve({}),service=netAssetValueService(db,eve,{type},jitaPricing(db,eve,true));
   const result=await service.compute(1,101);
   assert.equal(result.status.degraded,true);
   assert.equal(service.history(1).length,0);
-  assert.match(netAssetValueView({...result,history:[]}),/could not be priced/);
+  assert.match(netAssetValueView({...result,history:[]},helpers),/could not be priced/);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test('view escapes names and renders CSP-safe charts',()=>{
- assert.equal(iskShort(1.5e9),'1.50B');assert.equal(iskShort(2.5e6),'2.5M');assert.equal(iskShort(null),'n/a');
+ assert.equal(compactIsk(1.5e9),'1.5bn ISK');assert.equal(compactIsk(2.5e6),'2.5m ISK');assert.equal(compactIsk(null),'Unavailable');
  const bar=breakdownBar({wallets:1,assets:3});
- assert.match(bar,/nav-part-wallets/);assert.doesNotMatch(bar,/style=/);
- assert.match(historyChart([{date:'2026-12-01',total:1},{date:'2026-12-02',total:2}]),/<path class="nav-chart-line"/);
+ assert.match(bar,/wealth-part-wallets/);assert.doesNotMatch(bar,/style=/);
+ assert.match(historyChart([{date:'2026-12-01',total:1},{date:'2026-12-02',total:2}]),/<path class="wealth-chart-line"/);
  assert.match(historyChart([]),/first daily snapshot/);
  const html=netAssetValueView({generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},nav:{total:1,parts:{wallets:1},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
-  characters:[{id:1,name:'<b>x</b>',total:1,wallets:1,coverage:{}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}});
- assert.doesNotMatch(html,/<b>x<\/b>/);assert.doesNotMatch(html,/style=/);
+  characters:[{id:1,name:'<b>x</b>',total:1,wallets:1,coverage:{},errors:{assets:'ESI unavailable'}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}},helpers);
+ assert.doesNotMatch(html,/<b>x<\/b>/);assert.doesNotMatch(html,/style=/);assert.match(html,/Latest sync failed/);
 });

@@ -25,6 +25,6 @@
 
 ## Data and refresh
 
-The page uses saved snapshots only, so pilots must have synced assets and wallet. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs. Prices come from ESI's public Forge order book (cached for an hour) and Forge market history (cached for a day). A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once.
+The page uses saved snapshots only, so pilots must have synced assets and wallet. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs, and a failed sync is reported with the previous data retained. Prices come from the same Jita 4-4 order-book reader used by Planetary Industry and Buyback quotes, and Forge market history comes through the shared public ESI cache. A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once.
 
-A daily history point is saved only when every pilot has assets and wallet data and every price read succeeded, so a partial read never draws a false dip. Inspecting another account does not write history.
+A daily history point is saved only when every pilot has assets and wallet data and every price read succeeded, so a partial read never draws a false dip. Inspecting another account does not write history, and the page is hidden during recruitment inspection.
