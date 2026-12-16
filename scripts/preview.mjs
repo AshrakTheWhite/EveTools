@@ -206,11 +206,12 @@ seedCorp('standings',{rows:[{from_id:1000035,name:'Caldari Navy',from_type:'npc_
 seedCorp('contracts',{contracts:[{contract_id:1,title:'Doctrine ship delivery',type:'courier',status:'outstanding',issuer_id:1000001,assignee_id:1000002,reward:10000000,collateral:100000000,date_issued:new Date(now-86400000).toISOString(),date_expired:new Date(now+3*86400000).toISOString(),start_location_id:60003760,end_location_id:60003760,observed:now}],names:{1000001:'Example Main',1000002:'Example Industrial'},locations:{60003760:'Example Station'}});
 seedCorp('market',{active:[{order_id:1,type_id:34,name:'Tritanium',is_buy_order:true,volume_remain:500000,volume_total:1000000,price:4.5,location_id:60003760,issued:new Date(now-86400000).toISOString(),duration:2,status:'active'}],history:[{order_id:2,type_id:587,name:'Rifter',is_buy_order:false,volume_remain:0,volume_total:10,price:500000,location_id:60003760,issued:new Date(now-7*86400000).toISOString(),status:'fulfilled',state:'expired'}],locations:{60003760:'Example Station'}});
 // Fictional login whitelist and Wealth history so the preview pilot can sign in and the NAV graph has points.
+// History is scaled (k) to sit near the preview's own live valuation, which prices every stub item at 1.5M ISK.
 db.prepare('INSERT OR IGNORE INTO login_whitelist VALUES(?,?)').run(668298004,'Sacred Templars');
 navStore(db);
 for(let i=44*24;i>=1;i--){
  const at=now-i*3600000,wave=Math.sin(i/90)*0.06+Math.sin(i/9)*0.01,base=1+wave-i/(44*24)*0.08;
- const parts={wallets:1.2e9*base,assets:0.9e9*base,ships_fitted:0.6e9,sell_orders:0.35e9*base,buy_escrow:0.08e9,contracts:0.25e9,in_production:0.12e9};
+ const k=290,parts={wallets:1.2e9*base*k,assets:0.9e9*base*k,ships_fitted:0.6e9*k,sell_orders:0.35e9*base*k,buy_escrow:0.08e9*k,contracts:0.25e9*k,in_production:0.12e9*k};
  if(i>HOURLY_DAYS*24&&i%24)continue;
  saveHistoryPoint(db,1,{total:Object.values(parts).reduce((a,b)=>a+b,0),parts},at);
 }
