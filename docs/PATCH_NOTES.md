@@ -1,6 +1,6 @@
 # EveTools - Unreleased
 
-- Wealth: new personal page with net asset value across linked pilots, valued at Jita 4-4 buy prices from saved snapshots. Shows the breakdown (wallets, items, ships and fits, sell orders, buy-order escrow, contracts, production in progress), a daily history chart, per-character totals, top holdings, places and unpriced items. Blueprints, PLEX and injectors are excluded, thin stacks are capped at 10% of 30-day Forge volume, and implants are shown beside the total. Overview shows the headline as a Net Asset Value card. See [Wealth](WEALTH.md).
+- Wealth: new personal page with net asset value across linked pilots, valued at Jita 4-4 buy prices from saved snapshots. Shows the breakdown (wallets, items, ships and fits, sell orders, buy-order escrow, contracts, production in progress), an hourly/daily history graph (total or by component, refreshed in the background), per-character totals, top holdings, places and unpriced items. Blueprints, PLEX and injectors are excluded, thin stacks are capped at 10% of 30-day Forge volume, and implants are shown beside the total. Overview shows the headline as a Net Asset Value card. See [Wealth](WEALTH.md).
 
 No new EVE scopes are required. The page can be hidden from Settings.
 

@@ -4,7 +4,8 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService} from '../lib/net-asset-value.mjs';
+import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS} from '../lib/net-asset-value.mjs';
+import {managementStore} from '../lib/management.mjs';
 import {netAssetValueView,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
 const JITA_STATION=60003760;
@@ -167,7 +168,7 @@ test('view escapes names and renders CSP-safe charts',()=>{
  const bar=breakdownBar({wallets:1,assets:3});
  assert.match(bar,/wealth-part-wallets/);assert.doesNotMatch(bar,/style=/);
  assert.match(historyChart([{date:'2026-12-01',total:1},{date:'2026-12-02',total:2}]),/<path class="wealth-chart-line"/);
- assert.match(historyChart([]),/first daily snapshot/);
+ assert.match(historyChart([]),/first history point/);
  const html=netAssetValueView({generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},nav:{total:1,parts:{wallets:1},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
   characters:[{id:1,name:'<b>x</b>',total:1,wallets:1,coverage:{},errors:{assets:'ESI unavailable'}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}},helpers);
  assert.doesNotMatch(html,/<b>x<\/b>/);assert.doesNotMatch(html,/style=/);assert.match(html,/Latest sync failed/);
@@ -179,4 +180,63 @@ test('overview card shows the headline, the change since the last saved day and 
  assert.match(overviewNavCard({nav:null,refreshing:true}),/Valuing…/);
  assert.match(overviewNavCard(null),/Unavailable/);
  assert.match(overviewNavCard({nav:{total:1},history:[],status:{degraded:true}}),/partial/);
+});
+
+test('corporation orders and contracts are left out of personal NAV',()=>{
+ const chars=[{id:1,name:'A',wallet:0,assets:[],orders:[{order_id:1,type_id:10,volume_remain:100,is_buy_order:false,is_corporation:true},{order_id:2,type_id:10,escrow:900,is_buy_order:true,is_corporation:true}],
+  contracts:[{contract_id:1,issuer_id:1,status:'outstanding',type:'item_exchange',for_corporation:true,items:[{type_id:10,quantity:50,is_included:true}]}]}];
+ const v=valueNav(chars,prices,new Map(),type);
+ assert.equal(v.total,0);
+});
+
+test('open contracts without item details are counted as pending',()=>{
+ assert.equal(pendingContractItems([{id:1,contracts:[{contract_id:1,issuer_id:1,status:'outstanding',type:'item_exchange'},{contract_id:2,issuer_id:1,status:'outstanding',type:'item_exchange',items:[]},{contract_id:3,issuer_id:1,status:'outstanding',type:'courier'},{contract_id:4,issuer_id:2,status:'outstanding',type:'item_exchange'}]}]),1);
+});
+
+test('history keeps hourly points for two weeks, then the last point of each day',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();navStore(db);
+  const end=Date.parse('2026-12-16T12:00:00Z');
+  for(let h=(HOURLY_DAYS+3)*24;h>=0;h--)saveHistoryPoint(db,1,{total:h,parts:{wallets:h}},end-h*3600000);
+  const rows=db.prepare('SELECT hour FROM nav_history WHERE user_id=1 ORDER BY hour').all().map(r=>r.hour);
+  const old=rows.filter(h=>h.slice(0,10)<new Date(end-HOURLY_DAYS*86400000).toISOString().slice(0,10));
+  assert.equal(old.length,new Set(old.map(h=>h.slice(0,10))).size,'one point per old day');
+  assert.ok(rows.length>HOURLY_DAYS*24,'recent points stay hourly');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('chart has a total and a by-component mode on a time axis',()=>{
+ const h=[{at:'2026-12-01T00:00:00Z',date:'2026-12-01',total:3,parts:{wallets:1,assets:2}},{at:'2026-12-03T00:00:00Z',date:'2026-12-03',total:4,parts:{wallets:2,assets:2}}];
+ assert.match(historyChart(h),/wealth-chart-area/);
+ const parts=historyChart(h,undefined,'parts');
+ assert.match(parts,/wealth-part-wallets wealth-chart-band/);assert.match(parts,/wealth-part-assets wealth-chart-band/);assert.doesNotMatch(parts,/style=/);
+});
+
+test('background tick values a due user once and skips hidden pages',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  managementStore(db);
+  for(const [id,main] of [[1,101],[2,201]]){db.prepare("INSERT INTO users VALUES(?,?,'Pilot',0)").run(id,main);db.prepare("INSERT INTO characters VALUES(?,?,'P','owner','encrypted','[]',0,0)").run(main,id);
+   db.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?,NULL)').run(main,'wallet',JSON.stringify({balance:id*100}),Date.now(),Date.now()+3600000);
+   db.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?,NULL)').run(main,'assets',JSON.stringify({items:[],locations:{}}),Date.now(),Date.now()+3600000);}
+  db.prepare('INSERT INTO page_preferences VALUES(2,?)').run(JSON.stringify({wealth:false}));
+  const eve=fakeEve({}),service=netAssetValueService(db,eve,{type},jitaPricing(db,eve,true));
+  await service.tick();await service.tick();
+  assert.equal(service.history(1).length,1);assert.equal(service.history(2).length,0);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed or malformed volume read leaves the stack counted in full',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+  db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
+  db.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,'assets',JSON.stringify({items:[{item_id:1,type_id:60,quantity:100,root_location_id:JITA_STATION}],locations:{}}),Date.now(),Date.now()+3600000);
+  db.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,'wallet',JSON.stringify({balance:0}),Date.now(),Date.now()+3600000);
+  const eve=fakeEve({60:[{type_id:60,price:1e6,is_buy_order:true,volume_remain:5,location_id:JITA_STATION},{type_id:60,price:2e6,is_buy_order:false,volume_remain:5,location_id:JITA_STATION}]});
+  eve.publicGet=async()=>({});
+  const result=await netAssetValueService(db,eve,{type},jitaPricing(db,eve,true)).compute(1,101);
+  assert.equal(result.nav.total,100e6);assert.equal(result.status.volumes_checked,0);assert.equal(result.status.volumes_requested,1);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

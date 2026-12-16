@@ -23,8 +23,21 @@
 - Items without any Jita buy order are listed as unpriced.
 - Goods inside your own outstanding courier contracts are not counted, because EveTools does not read courier contract items.
 
+## Data sources
+
+| Input | Where it comes from | Freshness |
+| --- | --- | --- |
+| Assets, wallet, market orders, contracts, industry jobs, clones | Each pilot's saved sync snapshots (`/characters/{id}/assets`, `/wallet`, `/orders`, `/contracts` and `/contracts/{id}/items`, `/industry/jobs`, `/clones` and `/implants`) | As of the pilot's last sync; Wealth shows each pilot's assets/wallet time |
+| Jita buy and sell | ESI `/markets/10000002/orders?order_type=all&type_id=…`, best orders at Jita IV - Moon 4 (station 60003760), through the shared Jita reader also used by Planetary Industry and Buyback | Cached until ESI's expiry (about 5 minutes) |
+| 30-day volume | ESI `/markets/10000002/history?type_id=…`, only for stacks worth 10M ISK or more | Shared public ESI cache |
+| Manufacturing output per run | Bundled CCP blueprint data (`lib/manufacturing-recipes.json`) | Static data release |
+
+Orders a pilot placed for its corporation and contracts issued for the corporation are the corporation's, so personal NAV leaves them out. If a 30-day volume cannot be read, the stack counts in full rather than being written down.
+
 ## Data and refresh
 
-The page uses saved snapshots only, so pilots must have synced assets and wallet. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs, and a failed sync is reported with the previous data retained. Prices come from the same Jita 4-4 order-book reader used by Planetary Industry and Buyback quotes, and Forge market history comes through the shared public ESI cache. A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once.
+The page needs each pilot's assets and wallet snapshot. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs, and a failed sync is reported with the previous data retained. A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once. In the background, the server also values each user (with the page not hidden) about once an hour.
 
-A daily history point is saved only when every pilot has assets and wallet data and every price read succeeded, so a partial read never draws a false dip. Inspecting another account does not write history, and the page is hidden during recruitment inspection.
+## History graph
+
+Each complete valuation saves a history point: hourly for the last 14 days, then the last point of each day. The graph shows the total, or **By component** stacks wallets, items, ships, sell orders, escrow, contracts and production. No point is saved when any pilot lacks assets or wallet data, a sync failed, a price read failed, or an open contract's items are still loading, so a partial read never draws a false dip. Inspecting another account does not write history, and the page is hidden during recruitment inspection.

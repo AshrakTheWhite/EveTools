@@ -426,7 +426,7 @@ export function createApp(config) {
   sitePageRoutes(app,{db,config});
   discordRoutes(app,{discord,config,audit:(req,action,target)=>installation.audit(req,action,target,'discord')});
   const marketPI=jitaPricing(db,eve,true);
-  netAssetValueRoutes(app,{db,eve,cat,jitaQuotes:marketPI});
+  const wealth=netAssetValueRoutes(app,{db,eve,cat,jitaQuotes:marketPI});
   const services=servicePluginRoutes(app,{db,config,cat,jitaQuotes:marketPI,contracts:()=>corp.contracts({ttl:300000}),structures:()=>corp.snapshot()});
   const servicePluginStates=async req=>({...services.pluginStates(req),timerboard:await timerboard.visible(req)});
   db.exec('CREATE TABLE IF NOT EXISTS contributor_groups (kind TEXT PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES access_groups(id) ON DELETE CASCADE)');
@@ -1232,14 +1232,14 @@ export function createApp(config) {
         : message,
     });
   });
-  return { app, db, cat, sync, corp, recruitment, discord, publishing, usersReview, recruitMembership, groupEnrolment, logistics:services.logistics };
+  return { app, db, cat, sync, corp, recruitment, discord, publishing, usersReview, recruitMembership, groupEnrolment, logistics:services.logistics, wealth };
 }
 if (
   process.argv[1] &&
   realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const config = runtimeConfig();
-  const { app, sync, corp, recruitment, discord, publishing, usersReview, recruitMembership, groupEnrolment, logistics } = createApp(config);
+  const { app, sync, corp, recruitment, discord, publishing, usersReview, recruitMembership, groupEnrolment, logistics, wealth } = createApp(config);
   app.listen(config.port, "127.0.0.1", () =>
     console.log("Tools listening on " + config.port),
   );
@@ -1255,6 +1255,7 @@ if (
   setInterval(()=>recruitment.tick().catch(()=>console.error("Recruitment sync failed")),3000).unref();
   logistics.tick().catch(()=>console.error('Logistics contract refresh failed'));
   setInterval(()=>logistics.tick().catch(()=>console.error('Logistics contract refresh failed')),60000).unref();
+  setInterval(()=>wealth.tick().catch(()=>console.error('Net asset value refresh failed')),60000).unref();
   sync.schedule();
   corp.schedule();
   setInterval(()=>corp.tickNotifications().catch(()=>console.error("Corporation notification sync failed")),15000).unref();
