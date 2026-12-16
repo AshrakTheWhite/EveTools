@@ -1,6 +1,6 @@
 # Wealth · Net asset value
 
-**Wealth** (sidebar, under Wallet) values everything your linked pilots own at Jita prices and keeps one history point per day. Pilots can hide the page from **Settings → My Characters**.
+**Wealth** (sidebar, under Wallet) values everything your linked pilots own at Jita prices and keeps one history point per day. The headline also appears as a **Net Asset Value** card on Overview, with the change since the last saved day and a link to Wealth. Pilots can hide the page (and the card) from **Settings → My Characters**.
 
 ## What is counted
 

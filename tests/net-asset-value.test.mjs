@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
 import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService} from '../lib/net-asset-value.mjs';
-import {netAssetValueView,breakdownBar,historyChart,compactIsk} from '../public/net-asset-value-view.mjs';
+import {netAssetValueView,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
 const JITA_STATION=60003760;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -171,4 +171,12 @@ test('view escapes names and renders CSP-safe charts',()=>{
  const html=netAssetValueView({generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},nav:{total:1,parts:{wallets:1},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
   characters:[{id:1,name:'<b>x</b>',total:1,wallets:1,coverage:{},errors:{assets:'ESI unavailable'}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}},helpers);
  assert.doesNotMatch(html,/<b>x<\/b>/);assert.doesNotMatch(html,/style=/);assert.match(html,/Latest sync failed/);
+});
+
+test('overview card shows the headline, the change since the last saved day and links to Wealth',()=>{
+ const card=overviewNavCard({nav:{total:2e9},history:[{date:'2000-01-01',total:1.5e9}],status:{degraded:false}});
+ assert.match(card,/Net Asset Value/);assert.match(card,/2bn ISK/);assert.match(card,/\+500m ISK since 2000-01-01/);assert.match(card,/data-nav="wealth"/);
+ assert.match(overviewNavCard({nav:null,refreshing:true}),/Valuing…/);
+ assert.match(overviewNavCard(null),/Unavailable/);
+ assert.match(overviewNavCard({nav:{total:1},history:[],status:{degraded:true}}),/partial/);
 });

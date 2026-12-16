@@ -76,6 +76,14 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty}){
  </div>`;
 }
 
+// Overview summary card (same markup as the other Overview stat cards); links to the Wealth page.
+export function overviewNavCard(d,{esc=plain}={}){
+ const nav=d?.nav,past=(d?.history||[]).filter(h=>h.date<new Date().toISOString().slice(0,10)).at(-1);
+ const value=nav?compactIsk(nav.total):d?.refreshing?'Valuing…':'Unavailable';
+ const note=!nav?(d?.refreshing?'Pricing items at Jita':'Open Wealth to value your pilots'):past?((nav.total-past.total>=0?'+':'')+compactIsk(nav.total-past.total)+' since '+past.date):'At Jita buy prices';
+ return `<div class="card overview-wealth"><div class="label">Net Asset Value</div><div class="stat">${esc(value)}</div><small>${esc(note)}${d?.status?.degraded?' · partial':''}</small><button data-nav="wealth">Open Wealth</button></div>`;
+}
+
 // Page module, wired like the other app.js page UIs: render(page) returns HTML or null.
 export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refresh,toast}){
  let timer=null;
