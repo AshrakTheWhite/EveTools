@@ -1,0 +1,168 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openStore} from '../lib/store.mjs';
+import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,JITA_STATION} from '../lib/net-asset-value.mjs';
+import {netAssetValueView,breakdownBar,historyChart,iskShort} from '../public/net-asset-value-view.mjs';
+
+// Fictional catalogue: 10 Tritanium-like mineral, 20 ship hull, 21 module, 30 blueprint, 40 PLEX, 41 injector, 50 implant, 60 rare item.
+const TYPES={10:{name:'Test Mineral',category_id:4},20:{name:'Test Hull',category_id:6},21:{name:'Test Module',category_id:7},30:{name:'Test Blueprint',category_id:9},
+ 40:{name:'PLEX',category_id:63},41:{name:'Large Skill Injector',category_id:17},50:{name:'Test Implant',category_id:20},60:{name:'Rare Trinket',category_id:17},70:{name:'Test Product',category_id:7}};
+const type=id=>TYPES[id]||null;
+const prices=new Map([[10,{buy:5,sell:6}],[20,{buy:1000,sell:1200}],[21,{buy:100,sell:90}],[50,{buy:400,sell:500}],[60,{buy:1e6,sell:2e6}],[70,{buy:50,sell:60}]]);
+
+function pilots(){
+ return [
+  {id:101,name:'Alpha',wallet:1000,assets:[
+   {item_id:1,type_id:20,quantity:1,is_singleton:true,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:2,type_id:21,quantity:2,is_singleton:false,location_flag:'HiSlot0',location_id:1,root_location_id:60003760},
+   {item_id:3,type_id:10,quantity:100,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:4,type_id:30,quantity:1,is_blueprint_copy:true,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:5,type_id:30,quantity:1,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:6,type_id:40,quantity:500,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:7,type_id:41,quantity:1,location_flag:'Hangar',location_id:60003760,root_location_id:60003760},
+   {item_id:8,type_id:60,quantity:100,location_flag:'Hangar',location_id:60003760,root_location_id:60003760}],
+   orders:[{order_id:900,type_id:10,volume_remain:10,is_buy_order:false,location_id:60003760},{order_id:901,type_id:10,escrow:250,volume_remain:50,is_buy_order:true,location_id:60003760}],
+   contracts:[{contract_id:7001,issuer_id:101,status:'outstanding',type:'item_exchange',start_location_id:60003760,items:[{type_id:10,quantity:20,is_included:true},{type_id:21,quantity:1,is_included:false},{type_id:30,quantity:1,is_included:true,raw_quantity:-2}]},
+    {contract_id:7002,issuer_id:555,acceptor_id:102,status:'in_progress',type:'courier',collateral:3000}],
+   jobs:[{activity_id:1,status:'active',blueprint_type_id:999,product_type_id:70,runs:3},{activity_id:8,status:'active',blueprint_type_id:999,runs:1}],
+   implants:[{id:50,name:'Test Implant'}],clones:[{implants:[{id:50}]}]},
+  {id:102,name:'Bravo',wallet:500,assets:[],orders:[{order_id:900,type_id:10,volume_remain:10,is_buy_order:false,location_id:60003760}],
+   contracts:[{contract_id:7002,issuer_id:555,acceptor_id:102,status:'in_progress',type:'courier',collateral:3000}],jobs:[],implants:[],clones:[]}
+ ];
+}
+
+test('unit price uses Jita buy capped at Jita sell and ignores missing bids',()=>{
+ assert.equal(unitPrice({buy:5,sell:6}),5);
+ assert.equal(unitPrice({buy:100,sell:90}),90);
+ assert.equal(unitPrice({buy:7,sell:null}),7);
+ assert.equal(unitPrice({buy:null,sell:10}),null);
+ assert.equal(unitPrice(undefined),null);
+});
+
+test('liquidity cap absorbs 10% of 30-day volume with a one unit floor',()=>{
+ assert.equal(absorbable(undefined),null);
+ assert.equal(absorbable(0),0);
+ assert.equal(absorbable(5),1);
+ assert.equal(absorbable(1000),100);
+});
+
+test('PLEX, injectors and extractors are excluded',()=>{
+ for(const name of ['PLEX','Large Skill Injector','Skill Extractor','Multiple Pilot Training Certificate','Daily Alpha Injector'])assert.equal(isExcluded(name),true);
+ assert.equal(isExcluded('Tritanium'),false);
+});
+
+test('holdings classify ships, fittings, sell orders and contract goods and tally blueprints',()=>{
+ const {holdings,skipped}=collectHoldings(pilots(),type);
+ const kinds=holdings.map(h=>h.kind+':'+h.type_id).sort();
+ assert.deepEqual(kinds,['asset:10','asset:60','contract:10','fitted:21','sell_order:10','ship:20'].sort());
+ assert.deepEqual(skipped.blueprints,{originals:1,copies:2});
+ assert.deepEqual(skipped.excluded,{'PLEX':500,'Large Skill Injector':1});
+});
+
+test('valuation follows the NAV rules',()=>{
+ const chars=pilots(),v=valueNav(chars,prices,new Map([[60,50]]),type);
+ assert.equal(v.parts.wallets,1500);
+ assert.equal(v.parts.ships_fitted,1000+2*90);
+ // 100 minerals + 1 rare trinket of 100 (5 absorbable of 50 traded => 5 counted).
+ assert.equal(v.parts.assets,100*5+5*1e6);
+ assert.equal(v.illiquid_excess,95*1e6);
+ assert.equal(v.parts.sell_orders,10*5,'an order seen on two pilots counts once');
+ assert.equal(v.parts.buy_escrow,250);
+ assert.equal(v.parts.contracts,20*5+3000,'contract goods at item value plus courier collateral');
+ assert.equal(v.parts.in_production,3*50);
+ assert.equal(v.implants.total,800);
+ assert.equal(v.implants.count,2);
+ assert.equal(v.total,Object.values(v.parts).reduce((a,b)=>a+b,0));
+ assert.equal(v.per_character[102].contracts,3000);
+ assert.equal(v.per_character[102].total,500+3000);
+ assert.ok(!('implants' in v.parts),'implants stay outside the total');
+ const sum=summariseNav(v,chars,type,{60003760:'Jita IV - Moon 4'});
+ assert.equal(sum.top_items[0].name,'Rare Trinket');
+ assert.equal(sum.places[0].name,'Jita IV - Moon 4');
+ assert.equal(sum.characters[0].implants,800);
+});
+
+test('items without a Jita bid are reported as unpriced',()=>{
+ const v=valueNav([{id:1,name:'A',assets:[{item_id:1,type_id:10,quantity:3,root_location_id:1}]}],new Map(),new Map(),type);
+ assert.equal(v.total,0);
+ assert.equal(v.unpriced.get(10),3);
+});
+
+test('production in progress uses the recipe output per run',()=>{
+ const out=productionInProgress([{id:1,jobs:[{activity_id:1,status:'active',blueprint_type_id:5,runs:4},{activity_id:1,status:'delivered',blueprint_type_id:5,runs:9}]}],{5:{products:[{typeID:77,quantity:10}]}});
+ assert.deepEqual(out,[{character_id:1,type_id:77,quantity:40}]);
+});
+
+test('snapshots become pilots with coverage',()=>{
+ const chars=charactersFromSnapshots([
+  {id:1,name:'A',kind:'assets',data:JSON.stringify({items:[{item_id:1,type_id:10}],locations:{60003760:'Jita'}}),updated:5},
+  {id:1,name:'A',kind:'wallet',data:JSON.stringify({balance:42}),updated:6},
+  {id:2,name:'B',kind:null,data:null,updated:null}]);
+ assert.equal(chars.length,2);
+ assert.equal(chars[0].wallet,42);
+ assert.deepEqual(chars[0].coverage,{assets:true,wallet:true});
+ assert.deepEqual(chars[1].coverage,{});
+});
+
+function fakeEve(book){
+ const calls=[];
+ return {calls,async request(path){calls.push(path);const id=Number(new URL('https://x'+path).searchParams.get('type_id'));if(!book[id])throw Object.assign(Error('down'),{status:503});return {data:book[id],pages:1,expires:Date.now()+300000};},
+  async publicGet(path){calls.push(path);const id=Number(new URL('https://x'+path).searchParams.get('type_id'));return [{date:new Date().toISOString().slice(0,10),volume:id===60?50:1e9}];}};
+}
+
+test('service prices from Jita, caches results and saves a daily history point',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+  db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
+  const snap=(kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+  snap('assets',{items:[{item_id:1,type_id:10,quantity:100,location_flag:'Hangar',location_id:JITA_STATION,root_location_id:JITA_STATION}],locations:{[JITA_STATION]:'Jita IV - Moon 4'}});
+  snap('wallet',{balance:1000});
+  const order=(price,buy,location=JITA_STATION)=>({type_id:10,price,is_buy_order:buy,volume_remain:10,location_id:location});
+  const eve=fakeEve({10:[order(5,true),order(4,true),order(9,true,123),order(6,false),order(7,false)]});
+  const cat={type};
+  const service=netAssetValueService(db,eve,cat);
+  const first=service.read(1,101);
+  assert.equal(first.nav,null);assert.equal(first.refreshing,true);
+  await service.wait(1);
+  const second=service.read(1,101);
+  assert.equal(second.refreshing,false);
+  assert.equal(second.nav.total,1000+100*5);
+  assert.equal(second.history.length,1);
+  assert.equal(second.history[0].total,1500);
+  const before=eve.calls.length;
+  await service.compute(1,101);
+  assert.equal(eve.calls.length,before,'prices come from the hour-long cache');
+  const html=netAssetValueView(second);
+  assert.match(html,/Net asset value/);assert.match(html,/Alpha/);assert.match(html,/Jita IV - Moon 4/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed price read does not write a falsely low history point',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+  db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
+  const snap=(kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+  snap('assets',{items:[{item_id:1,type_id:10,quantity:100,root_location_id:JITA_STATION}],locations:{}});snap('wallet',{balance:1000});
+  const service=netAssetValueService(db,fakeEve({}),{type});
+  const result=await service.compute(1,101);
+  assert.equal(result.status.degraded,true);
+  assert.equal(service.history(1).length,0);
+  assert.match(netAssetValueView({...result,history:[]}),/could not be priced/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('view escapes names and renders CSP-safe charts',()=>{
+ assert.equal(iskShort(1.5e9),'1.50B');assert.equal(iskShort(2.5e6),'2.5M');assert.equal(iskShort(null),'n/a');
+ const bar=breakdownBar({wallets:1,assets:3});
+ assert.match(bar,/nav-part-wallets/);assert.doesNotMatch(bar,/style=/);
+ assert.match(historyChart([{date:'2026-12-01',total:1},{date:'2026-12-02',total:2}]),/<path class="nav-chart-line"/);
+ assert.match(historyChart([]),/first daily snapshot/);
+ const html=netAssetValueView({generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},nav:{total:1,parts:{wallets:1},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
+  characters:[{id:1,name:'<b>x</b>',total:1,wallets:1,coverage:{}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}});
+ assert.doesNotMatch(html,/<b>x<\/b>/);assert.doesNotMatch(html,/style=/);
+});

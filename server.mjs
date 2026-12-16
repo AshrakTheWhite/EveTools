@@ -29,6 +29,7 @@ import {usersReviewService} from './lib/users-review.mjs';
 import {discordService,discordRoutes} from './lib/discord.mjs';
 import {discordPublishing} from './lib/discord-publishing.mjs';
 import {recruitmentService,recruitmentRoutes} from './lib/recruitment.mjs';
+import {netAssetValueRoutes} from "./lib/net-asset-value.mjs";
 import {recruitAccount,restrictedRecruitPath,recruitInspectPath,recruitLinksHidden} from './lib/recruitment-store.mjs';
 import {whitelistRoutes} from './lib/whitelist-routes.mjs';
 import {materialRoutes} from './lib/material-routes.mjs';
@@ -421,6 +422,7 @@ export function createApp(config) {
   });
   app.use('/api',(req,res,next)=>{if(!req.inspect)groupEnrolment.schedule(req.session.user_id);next();});
   fittingImportRoutes(app,{db,eve,cat});
+  netAssetValueRoutes(app,{db,eve,cat});
   fittingWorkbenchRoutes(app,{db,eve,cat,simulate:config.fittingSimulator});
   sitePageRoutes(app,{db,config});
   discordRoutes(app,{discord,config,audit:(req,action,target)=>installation.audit(req,action,target,'discord')});

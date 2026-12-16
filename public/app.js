@@ -44,6 +44,7 @@ import {managementUI} from './management-view.mjs';
 import {contractsView,contractRows} from './contracts-view.mjs';
 import {contractPreferences,contractsCSV} from './contracts-model.mjs';
 import {personalWalletView} from './personal-wallet-view.mjs';
+import {netAssetValueView} from './net-asset-value-view.mjs';
 import {walletPreferences,validateWalletFilters,walletAnalysis,walletCSV} from './personal-wallet-model.mjs';
 import {loyaltyView} from './loyalty-view.mjs';
 import {featureUI,materialPlanner,fatigueView} from './feature-view.mjs';
@@ -175,6 +176,7 @@ const nav = [
   ["skills", "▤", "Skills & Queues"],
   ["clones", "◉", "Clones"],
   ["wallet", "◈", "Wallet"],
+  ["wealth", "◈", "Wealth"],
   ["contracts", "▧", "Contracts"],
   ["standings", "◇", "Standings"],
   ["ratting", "◈", "Ratting"],
@@ -328,6 +330,7 @@ async function render() {
     if (page === "assets") html = await assets();
     if (page === "mining") html = await mining();
     if (page === "wallet") html = await walletPage();
+    if (page === "wealth") {const wealth=await api('/net-asset-value');if(run!==renderId)return;html=intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(wealth);if(wealth.refreshing)setTimeout(()=>{if(page==='wealth'&&run===renderId)render();},4000);}
     if (page === "contracts") html = await contractsPage();
     if (page === "industry") html = await industry();
     if (page === "clones") html = await clonesPage();
@@ -891,6 +894,8 @@ root.addEventListener("click", async (e) => {
       b.disabled=true;
       try{await api(b.dataset.action==='clear-market-orders'?'/home/market/clear':'/home/completed-contracts/clear',{pilotId:Number(b.dataset.pilot),ids:b.dataset.notificationIds.split(',').map(Number)});await render();}
       finally{b.disabled=false;}
+    } else if(b.dataset.action==='nav-refresh'){
+      b.disabled=true;try{await api('/net-asset-value?refresh=1');}catch(error){toast(error.message);}await render();
     } else if(b.dataset.action==='dismiss-overview-guide'){
       b.disabled=true;await api('/settings',{overview_guide_dismissed:true});me.preferences.overview_guide_dismissed=true;b.closest('.overview-guide').remove();
     } else if(b.dataset.action==='overview-clear'){
