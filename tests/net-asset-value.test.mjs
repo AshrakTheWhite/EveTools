@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {forgeBook,FORGE_BOOK_TTL,VOLUME_READS_PER_RUN,unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
+import {CORP_ASSET_SCOPE,CORP_CONTRACT_SCOPE,forgeBook,FORGE_BOOK_TTL,VOLUME_READS_PER_RUN,unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
 import {managementStore} from '../lib/management.mjs';
 import {netAssetValueView,wealthRowVisible,wealthFilterSummary,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
@@ -306,7 +306,7 @@ test('player corporations of linked pilots are listed with readers and left out 
   navStore(db);corpFixture(db);
   const corps=navCorporations(db,1);
   assert.equal(corps.length,1,'NPC corporations are not offered');
-  assert.deepEqual({...corps[0],pilot_ids:undefined},{id:98000001,name:'Alt Holdings',pilots:['Alpha','Banker'],pilot_ids:undefined,wallet_reader:{id:102,name:'Banker'},orders_reader:null,wallets:false,orders:false});
+  assert.deepEqual({...corps[0],pilot_ids:undefined},{id:98000001,name:'Alt Holdings',pilots:['Alpha','Banker'],pilot_ids:undefined,readers:{wallets:{id:102,name:'Banker'},orders:null,assets:null,contracts:null},wallets:false,orders:false,assets:false,contracts:false});
   saveNavCorporation(db,1,98000001,{wallets:true,orders:false});
   assert.equal(navCorporations(db,1)[0].wallets,true);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
@@ -450,5 +450,89 @@ test('new 30-day volume reads are capped per run',async()=>{
   const r=await netAssetValueService(db,eve,{type},null).compute(1,101);
   assert.equal(eve.calls.filter(p=>p.includes('/history?')).length,VOLUME_READS_PER_RUN);
   assert.equal(r.status.volumes_requested,types.length);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+// An alt corporation where Director pilot 102 reads hangar assets and contracts, beside the earlier fixture.
+function directorCorp(db){
+ corpFixture(db);
+ db.prepare("UPDATE characters SET scopes=? WHERE id=102").run(JSON.stringify([CORP_WALLET_SCOPE,CORP_ASSET_SCOPE,CORP_CONTRACT_SCOPE]));
+ db.prepare("UPDATE snapshots SET data=? WHERE character_id=102 AND kind='roles'").run(JSON.stringify({corporation_id:98000001,corporation_name:'Alt Holdings',roles:['Director']}));
+}
+function directorEve({failAssets=false}={}){
+ const calls=[],J=60003760;
+ const assets=[{item_id:500,type_id:27,quantity:1,location_id:J,location_flag:'OfficeFolder',is_singleton:true},{item_id:501,type_id:10,quantity:100,location_id:500,location_flag:'CorpSAG1',is_singleton:false}];
+ const contracts=[{contract_id:1,type:'item_exchange',status:'outstanding',issuer_corporation_id:98000001,for_corporation:true,start_location_id:J},
+  {contract_id:2,type:'courier',status:'in_progress',acceptor_id:98000001,collateral:250},
+  {contract_id:3,type:'item_exchange',status:'outstanding',issuer_corporation_id:98000001,for_corporation:false,start_location_id:J}];
+ return {calls,
+  async get(path){calls.push(path);if(path.endsWith('/wallets'))return [{division:1,balance:1000}];if(path==='/corporations/98000001/contracts/1/items')return [{type_id:10,quantity:10,is_included:true}];throw Object.assign(Error('down'),{status:503});},
+  async request(path){calls.push(path);
+   if(path.startsWith('/markets/10000002/orders'))return {data:[{type_id:10,is_buy_order:true,price:5,volume_remain:1,location_id:J}],pages:1};
+   if(path.startsWith('/corporations/98000001/assets')){if(failAssets)throw Object.assign(Error('ESI unavailable (HTTP 503)'),{status:503});return {data:assets,pages:1};}
+   if(path.startsWith('/corporations/98000001/contracts'))return {data:contracts,pages:1};
+   throw Object.assign(Error('down'),{status:503});},
+  async publicGet(path){calls.push(path);return [];}};
+}
+
+test('included corporation hangar assets and contracts count like a pilot’s; excluded ones are not read',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  directorCorp(db);
+  const eve=directorEve(),service=netAssetValueService(db,eve,{type},null);
+  const base=(await service.compute(1,101)).nav.total;
+  assert.equal(eve.calls.filter(p=>p.startsWith('/corporations/')).length,0,'nothing read while switched off');
+  saveNavCorporation(db,1,98000001,{wallets:false,orders:false,assets:true,contracts:true});
+  const r=await service.compute(1,101),corp=r.nav.characters.find(c=>c.corporation);
+  assert.equal(corp.assets,500,'100 units in a corporation hangar at Jita buy 5; the office itself is skipped');
+  assert.equal(corp.contracts,10*5+250,'goods in its outstanding item exchange plus collateral on the courier it hauls');
+  assert.equal(r.nav.total,base+800);
+  assert.deepEqual(corp.unavailable,{});assert.equal(r.status.degraded,false);
+  assert.ok(r.nav.places.some(p=>p.id===60003760),'hangar items are placed at the office’s station');
+  const reads=eve.calls.length;await service.compute(1,101);
+  assert.equal(eve.calls.filter(p=>p.startsWith('/corporations/')).length,eve.calls.slice(0,reads).filter(p=>p.startsWith('/corporations/')).length,'assets and contracts are reused for an hour');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a switched-on corporation value nobody can read is Unavailable, left out of the total and never 0',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db); // Banker is an Accountant: wallets readable, no Director, no contract access
+  const eve=directorEve(),service=netAssetValueService(db,eve,{type},null);
+  saveNavCorporation(db,1,98000001,{wallets:true,orders:false,assets:true,contracts:true});
+  const r=await service.compute(1,101),corp=r.nav.characters.find(c=>c.corporation);
+  assert.deepEqual(corp.unavailable,{assets:'Needs a Director pilot',contracts:'Needs a pilot signed in with corporation contract access'});
+  assert.equal(corp.wallets,1000);assert.equal(r.status.degraded,false,'missing permission is not a failed read');
+  assert.deepEqual(r.status.corporation_unavailable.map(u=>u.kind),['assets','contracts']);
+  assert.equal(eve.calls.filter(p=>p.includes('/assets')||p.includes('/contracts')).length,0);
+  const html=netAssetValueView({...r,history:[],corporations:service.read(1,101).corporations},helpers);
+  assert.match(html,/title="Needs a Director pilot">Unavailable</);
+  assert.match(html,/The total leaves out Alt Holdings hangar assets \(Needs a Director pilot\)/);
+  assert.match(html,/Unavailable · Needs a Director pilot/);
+  assert.doesNotMatch(html.match(/<tr[^>]*data-wealth-search="alt holdings"[^>]*>[\s\S]*?<\/tr>/)[0],/<td>0 ISK<\/td><td>0 ISK<\/td><td>0 ISK<\/td>/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed corporation asset read with no saved copy is Unavailable and keeps the history point out',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  directorCorp(db);
+  const service=netAssetValueService(db,directorEve({failAssets:true}),{type},null);
+  saveNavCorporation(db,1,98000001,{wallets:false,orders:false,assets:true,contracts:false});
+  const r=await service.compute(1,101);
+  assert.equal(r.status.degraded,true);assert.match(r.nav.characters.find(c=>c.corporation).unavailable.assets,/^Read failed: /);
+  assert.equal(service.history(1).length,0);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('corporation contract items still to be read mark the valuation incomplete',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  directorCorp(db);
+  const eve={...directorEve(),async get(path){if(path.includes('/items'))throw Object.assign(Error('down'),{status:503});return [];}};
+  const service=netAssetValueService(db,eve,{type},null);
+  saveNavCorporation(db,1,98000001,{wallets:false,orders:false,assets:false,contracts:true});
+  const r=await service.compute(1,101);
+  assert.equal(r.status.contract_items_pending,1);assert.equal(r.status.degraded,true);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

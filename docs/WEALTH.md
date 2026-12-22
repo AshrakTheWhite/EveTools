@@ -37,14 +37,16 @@ Orders a pilot placed for its corporation and contracts issued for the corporati
 
 ## Corporations
 
-The **Corporations** section lists every player corporation your linked pilots are in, so alt corporations can be counted. For each one, include its **wallets** and its **market orders** separately; both are off by default, so a shared corporation whose ISK is not yours never inflates your NAV.
+The **Corporations** section lists every player corporation your linked pilots are in, so alt corporations can be counted. Each one has four switches, all off by default, so a shared corporation whose ISK is not yours never inflates your NAV:
 
-- Wallets add every division's balance. They need a pilot in that corporation with Accountant, Junior Accountant or Director.
-- Orders count like a pilot's: sell orders at item value, buy orders as escrowed ISK. With a pilot holding Accountant, Trader or Director, every corporation order counts; without one, only the orders your own pilots placed for that corporation.
-- Included corporations appear as their own rows under **By character**. If a corporation read fails, the last saved copy is used and that hour's history point is not saved.
+| Switch | What counts | Needs a pilot in that corporation with | Reused for |
+| --- | --- | --- | --- |
+| Wallets | Every division's balance | Accountant, Junior Accountant or Director | 20 minutes |
+| Market orders | Sell orders at item value, buy orders as escrow. Without a reader, only the orders your own pilots placed for the corporation | Accountant, Trader or Director (for every order) | 20 minutes |
+| Hangar assets | Everything in the corporation's offices and hangars (including deliveries and asset safety, as for pilots), placed at the office's station or structure, valued like personal assets: Jita buy capped at sell, blueprints, PLEX and injectors left out, ships as hull plus fit, the 10% volume cap. The office containers themselves are skipped | Director | 1 hour |
+| Contracts | Goods in outstanding item exchanges and auctions the corporation issued, at item value, and collateral on couriers it accepted and is still hauling, as ISK. Item lists are read up to 50 per refresh; until all are read the valuation is incomplete | Corporation contract access (the contract scope) | 1 hour |
 
-Corporation hangars and contracts are not counted.
-
+Included corporations appear as their own rows under **By character**. A switched-on value that none of your pilots can read is shown as **Unavailable** with the reason, in the Corporations section and in the corporation's row, and the page says the total leaves it out. It is never shown as 0. Missing permission does not stop history points; a failed read does: the last saved copy is used where there is one, otherwise the value is Unavailable, and that hour's history point is not saved.
 ## Data and refresh
 
 The page needs each pilot's assets and wallet snapshot. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs, and a failed sync is reported with the previous data retained. A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once. In the background, the server also values each user (with the page not hidden) about once an hour.

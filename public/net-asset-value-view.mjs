@@ -86,15 +86,18 @@ export function applyWealthFilter(root,filter){
 }
 
 // Include or exclude each corporation your pilots belong to: its wallets and its market orders, separately.
+// Which corporation value each column comes from, so an unreadable one shows as Unavailable rather than 0.
+const CORP_PART_KIND={wallets:'wallets',assets:'assets',ships_fitted:'assets',sell_orders:'orders',buy_escrow:'orders',contracts:'contracts'};
 export function corporationsPanel(corporations,{esc=plain,table,section,row=()=>''}){
  if(!corporations?.length)return '';
- const included=corporations.filter(c=>c.wallets||c.orders).length;
- const toggle=(c,kind,label,disabled,note)=>`<label class="wealth-corp-toggle"><input type="checkbox" data-wealth-corp="${Number(c.id)}" data-wealth-corp-kind="${kind}"${c[kind]?' checked':''}${disabled?' disabled':''}> ${label}</label><br><small class="muted">${esc(note)}</small>`;
+ const kinds=['wallets','orders','assets','contracts'],included=corporations.filter(c=>kinds.some(k=>c[k])).length;
+ const note=(c,kind)=>{const r=c.readers?.[kind];
+  if(kind==='orders')return r?'All corporation orders, read through '+r:'Only orders your pilots placed for it · Accountant, Trader or Director reads all';
+  return r?'Read through '+r:'Unavailable · '+(c.missing?.[kind]||'No pilot can read this');};
+ const toggle=(c,kind)=>`<label class="wealth-corp-toggle"><input type="checkbox" data-wealth-corp="${Number(c.id)}" data-wealth-corp-kind="${kind}"${c[kind]?' checked':''}> Include</label><br><small class="muted">${esc(note(c,kind))}</small>`;
  return `<details class="panel compact" ${section('corporations')}><summary>Corporations · ${included?included+' of '+corporations.length+' included':'none included'}</summary>
-  <p class="muted">Corporation wallets and market orders are left out unless you include them here. Include alt corporations you own; leave out shared corporations whose ISK is not yours.</p>
-  ${table(['Corporation','Your pilots','Wallets','Market orders'],corporations.map(c=>`<tr${row(c.name+' '+c.pilots.join(' '))}><td><span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/corporations/${Number(c.id)}/logo?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span></td><td>${esc(c.pilots.join(', '))}</td>
-   <td>${toggle(c,'wallets','Include',!c.wallet_reader&&!c.wallets,c.wallet_reader?'Read through '+c.wallet_reader:'Needs a pilot with Accountant, Junior Accountant or Director')}</td>
-   <td>${toggle(c,'orders','Include',false,c.orders_reader?'All corporation orders, read through '+c.orders_reader:'Only orders your pilots placed for it · Accountant, Trader or Director reads all')}</td></tr>`))}
+  <p class="muted">Corporation wallets, market orders, hangar assets and contracts are left out unless you include them here. Include alt corporations you own; leave out shared corporations whose ISK is not yours. A value no pilot of yours can read shows as Unavailable and is left out of the total.</p>
+  ${table(['Corporation','Your pilots','Wallets','Market orders','Hangar assets','Contracts'],corporations.map(c=>`<tr${row(c.name+' '+c.pilots.join(' '))}><td><span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/corporations/${Number(c.id)}/logo?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span></td><td>${esc(c.pilots.join(', '))}</td>${kinds.map(k=>`<td>${toggle(c,k)}</td>`).join('')}</tr>`))}
  </details>`;
 }
 
@@ -111,6 +114,7 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
   s.price_failures?`${num(s.price_failures)} item type${s.price_failures===1?'':'s'} could not be priced at Jita this time; those items are not counted and today’s history point was not saved.`:'',
   (s.missing_snapshots||[]).length?`No saved assets or wallet yet for ${s.missing_snapshots.join(', ')}. Sync those pilots; today’s history point was not saved.`:'',
   s.contract_items_pending?`${num(s.contract_items_pending)} open contract${s.contract_items_pending===1?'':'s'} you issued still await${s.contract_items_pending===1?'s':''} item details from the next syncs; their goods are not counted yet and no history point was saved.`:'',
+  (s.corporation_unavailable||[]).length?`The total leaves out ${s.corporation_unavailable.map(u=>u.name+' '+u.label+' ('+u.reason+')').join('; ')}.`:'',
   (s.corporation_failures||[]).length?`Could not read ${s.corporation_failures.join(', ')} from EVE; the last saved copy is used where there is one and this history point was not saved.`:'',
   failed.length?`Latest sync failed · ${failed.map(([n,l])=>n+' ('+l.join(', ')+')').join('; ')}. Previous data retained where available.`:''
  ].filter(Boolean);
@@ -138,7 +142,7 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
  ${wealthFilterBar(filter,{esc})}
  <details class="panel compact" ${section('characters')}><summary>By character · ${num(pilotRows.length)} pilots${corpRows.length?' · '+num(corpRows.length)+(corpRows.length===1?' corporation':' corporations'):''}</summary>
   ${table(['Character','Total','Wallet','Items','Ships and fits','On sale','Escrow','Contracts','In production','Implants · not counted','Assets and wallet as of'],
-   nav.characters.map(c=>`<tr${row(c.name,!c.corporation&&altIds.has(c.id))}><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.corporation?'—':c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
+   nav.characters.map(c=>`<tr${row(c.name,!c.corporation&&altIds.has(c.id))}><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong>${Object.keys(c.unavailable||{}).length?'<br><small class="muted">excludes unavailable</small>':''}</td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>{const why=c.unavailable?.[CORP_PART_KIND[k]];return why?`<td class="muted" title="${esc(why)}">Unavailable</td>`:`<td>${esc(compactIsk(c[k]))}</td>`;}).join('')}<td>${c.corporation?'—':c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
   ${missing.length?`<p class="muted">Not synced yet · ${missing.map(([n,l])=>esc(n)+' ('+esc(l.join(', '))+')').join('; ')}. Hiding the Market or Industry page pauses those syncs.</p>`:''}
  </details>
  ${corporationsPanel(d.corporations,{esc,table,section,row})}
@@ -188,7 +192,7 @@ export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refr
   const id=box.dataset.wealthCorp,boxes=[...document.querySelectorAll('input[data-wealth-corp="'+id+'"]')];
   const pick=kind=>!!boxes.find(b=>b.dataset.wealthCorpKind===kind)?.checked;
   boxes.forEach(b=>b.disabled=true);
-  try{await api('/net-asset-value/corporations/'+id,{wallets:pick('wallets'),orders:pick('orders')});await refresh();}
+  try{await api('/net-asset-value/corporations/'+id,{wallets:pick('wallets'),orders:pick('orders'),assets:pick('assets'),contracts:pick('contracts')});await refresh();}
   catch(error){toast(error.message);box.checked=!box.checked;boxes.forEach(b=>b.disabled=false);}
  });
  document.addEventListener('click',async e=>{
