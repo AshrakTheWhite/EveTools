@@ -4,9 +4,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
+import {forgeBook,FORGE_BOOK_TTL,VOLUME_READS_PER_RUN,unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
 import {managementStore} from '../lib/management.mjs';
-import {netAssetValueView,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
+import {netAssetValueView,wealthRowVisible,wealthFilterSummary,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
 const JITA_STATION=60003760;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -116,7 +116,10 @@ test('snapshots become pilots with coverage',()=>{
 function fakeEve(book){
  const calls=[];
  const id=path=>Number(new URL('https://x'+path).searchParams.get('type_id'));
- return {calls,async request(path){calls.push(path);if(!book[id(path)])throw Object.assign(Error('down'),{status:503});return {data:book[id(path)],pages:1,expires:Date.now()+300000};},
+ // A request without type_id is the whole-book pull: every order, one page. An empty book is an outage.
+ return {calls,async request(path){calls.push(path);
+  if(!id(path)){const all=Object.entries(book).flatMap(([t,orders])=>orders.map(o=>({type_id:Number(t),...o})));if(!all.length)throw Object.assign(Error('down'),{status:503});return {data:all,pages:1,expires:Date.now()+300000};}
+  if(!book[id(path)])throw Object.assign(Error('down'),{status:503});return {data:book[id(path)],pages:1,expires:Date.now()+300000};},
   async publicGet(path){calls.push(path);return [{date:new Date().toISOString().slice(0,10),volume:1e9}];}};
 }
 
@@ -346,5 +349,106 @@ test('a failed corporation read is reported and keeps the history point out',asy
   assert.equal(r.status.degraded,true);assert.deepEqual(r.status.corporation_failures,['Alt Holdings wallets']);
   assert.equal(service.history(1).length,0);
   assert.match(netAssetValueView({...r,history:[]},helpers),/Could not read Alt Holdings wallets/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('search matches names case-insensitively and alts are hidden unless shown',()=>{
+ assert.equal(wealthRowVisible({text:'Example Main'},{}),true);
+ assert.equal(wealthRowVisible({text:'Example Alt',alt:true},{}),false,'alts hidden by default');
+ assert.equal(wealthRowVisible({text:'Example Alt',alt:true},{alts:true}),true);
+ assert.equal(wealthRowVisible({text:'Tritanium'},{q:'  trit '}),true);
+ assert.equal(wealthRowVisible({text:'Tritanium'},{q:'pyerite'}),false);
+ assert.equal(wealthFilterSummary([{text:'a'},{text:'b',alt:true}],{}),'1 alt hidden · still counted in every total');
+ assert.equal(wealthFilterSummary([{text:'ab'},{text:'b'}],{q:'a',alts:true}),'1 of 2 rows match');
+});
+
+test('Wealth tables hide alts by default, keep totals and filter by search',()=>{
+ const pilot=(id,name,total)=>({id,name,total,wallets:total,coverage:{assets:true,wallet:true},errors:{}});
+ const d={generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},corporations:[],nav:{total:300,parts:{wallets:300},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
+  characters:[pilot(1,'Main Pilot',100),pilot(2,'Alt Pilot',150),{...pilot(98000001,'Alt Holdings',50),corporation:true}],
+  top_items:[{type_id:34,name:'Tritanium',qty:1,unit:1,value:1,excess:0,sell_value:1,share:0}],places:[{id:60003760,name:'Jita IV - Moon 4',value:1}],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}};
+ const rowOf=(html,name)=>html.match(new RegExp('<tr[^>]*data-wealth-search="'+name.toLowerCase()+'"[^>]*>'))?.[0]||'';
+ let html=netAssetValueView(d,{...helpers,altIds:new Set([2])});
+ assert.match(rowOf(html,'Alt Pilot'),/data-wealth-alt hidden/);
+ assert.doesNotMatch(rowOf(html,'Main Pilot'),/hidden/);
+ assert.doesNotMatch(rowOf(html,'Alt Holdings'),/data-wealth-alt|hidden/,'corporations are never alts');
+ assert.match(html,/300 ISK|300/);assert.match(html,/data-wealth-alts aria-pressed="false">Show alts/);
+ html=netAssetValueView(d,{...helpers,altIds:new Set([2]),filter:{alts:true,q:'trit'}});
+ assert.doesNotMatch(rowOf(html,'Tritanium'),/hidden/);assert.match(rowOf(html,'Main Pilot'),/hidden/);assert.match(rowOf(html,'Jita IV - Moon 4'),/hidden/);
+ assert.match(html,/Hide alts/);assert.match(html,/value="trit"/);
+});
+
+// Forge order book over two pages: Jita 4-4 orders plus noise elsewhere, counted by request.
+function bookEve({fail=()=>false,types=[10,11]}={}){
+ const calls=[];
+ const page=n=>types.flatMap(t=>n===1?[{type_id:t,is_buy_order:true,price:5,volume_remain:1,location_id:60003760},{type_id:t,is_buy_order:true,price:99,volume_remain:1,location_id:1}]:[{type_id:t,is_buy_order:false,price:7,volume_remain:1,location_id:60003760},{type_id:t,is_buy_order:true,price:6,volume_remain:1,location_id:60003760}]);
+ return {calls,async request(path){calls.push(path);if(fail())throw Object.assign(Error('ESI unavailable (HTTP 503)'),{status:503});const n=Number(new URL('https://x'+path).searchParams.get('page'));return {data:page(n),pages:2,expires:Date.now()+300000};},
+  async publicGet(path){calls.push(path);return [];}};
+}
+function bookFixture(db,users=[1,2]){
+ for(const u of users){
+  db.prepare("INSERT INTO users VALUES(?,?,?,0)").run(u,100+u,'Pilot '+u);
+  db.prepare("INSERT INTO characters VALUES(?,?,?,'owner','encrypted','[]',0,0)").run(100+u,u,'Pilot '+u);
+  const snap=(kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(100+u,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+  snap('assets',{items:[{item_id:u,type_id:9+u,quantity:10,root_location_id:60003760}],locations:{}});snap('wallet',{balance:0});
+ }
+}
+const bookPulls=calls=>calls.filter(p=>p.startsWith('/markets/10000002/orders?order_type=all&page='));
+
+test('one Forge order-book pull prices every user and valuation, with no per-type requests',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  bookFixture(db);let t=Date.now();
+  const eve=bookEve(),service=netAssetValueService(db,eve,{type},null,{now:()=>t});
+  const [a,b]=await Promise.all([service.compute(1,101),service.compute(2,102)]);
+  assert.equal(a.nav.total,60,'Jita best buy (6, page 2) beats 5; orders outside Jita 4-4 are ignored');
+  assert.equal(b.nav.total,60);
+  assert.deepEqual(bookPulls(eve.calls),['/markets/10000002/orders?order_type=all&page=1','/markets/10000002/orders?order_type=all&page=2'],'both pages, once, for both users');
+  assert.equal(eve.calls.filter(p=>p.includes('type_id=')&&p.includes('/orders')).length,0,'no per-type price requests');
+  assert.equal(a.status.prices_updated,t);
+  t+=FORGE_BOOK_TTL-60000;await service.compute(1,101);
+  assert.equal(bookPulls(eve.calls).length,2,'reused for 3 hours');
+  t+=120000;await service.compute(1,101);
+  assert.equal(bookPulls(eve.calls).length,4,'pulled again after 3 hours');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed pull keeps the previous table for six hours, then the run is degraded',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  bookFixture(db,[1]);let t=Date.now(),down=false;
+  const service=netAssetValueService(db,bookEve({fail:()=>down}),{type},null,{now:()=>t});
+  await service.compute(1,101);const first=t;
+  down=true;t+=4*3600000;
+  let r=await service.compute(1,101);
+  assert.equal(r.nav.total,60);assert.equal(r.status.degraded,false);assert.equal(r.status.prices_updated,first);assert.match(r.status.price_error,/503/);
+  assert.match(netAssetValueView({...r,history:[]},helpers),/latest Forge price pull failed/);
+  t+=3*3600000;r=await service.compute(1,101);
+  assert.equal(r.status.degraded,true);assert.equal(r.status.price_failures,1);
+  assert.equal(service.history(1).length,2,'no history point from the degraded run');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('only one pull runs at a time',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  const eve=bookEve(),a=forgeBook(db,eve),b=forgeBook(db,eve);
+  const [x,y]=await Promise.all([a(),b()]);
+  assert.equal(bookPulls(eve.calls).length,2);assert.equal(x.table.updated,y.table.updated);assert.deepEqual(x.table.prices['10'],[6,7]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('new 30-day volume reads are capped per run',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+  db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
+  const types=Array.from({length:VOLUME_READS_PER_RUN+20},(_,i)=>1000+i);
+  const snap=(kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+  snap('assets',{items:types.map((t,i)=>({item_id:i,type_id:t,quantity:1e7,root_location_id:60003760})),locations:{}});snap('wallet',{balance:0});
+  const eve=bookEve({types});
+  const r=await netAssetValueService(db,eve,{type},null).compute(1,101);
+  assert.equal(eve.calls.filter(p=>p.includes('/history?')).length,VOLUME_READS_PER_RUN);
+  assert.equal(r.status.volumes_requested,types.length);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

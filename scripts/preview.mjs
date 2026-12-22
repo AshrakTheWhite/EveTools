@@ -11,7 +11,7 @@ import { openStore } from "../lib/store.mjs";
 import { catalog } from "../lib/catalog.mjs";
 import { hash,cryptoBox } from "../lib/security.mjs";
 import { createApp } from "../server.mjs";
-import { navStore,saveHistoryPoint,HOURLY_DAYS } from "../lib/net-asset-value.mjs";
+import { navStore,saveHistoryPoint,HOURLY_DAYS,FORGE_BOOK_KEY,FORGE_BOOK_TTL } from "../lib/net-asset-value.mjs";
 const dir = mkdtempSync(join(tmpdir(), "tools-preview-")),
   db = openStore(dir),
   cat = catalog("data");
@@ -229,6 +229,12 @@ const { app,recruitMembership } = createApp({
   eve: {get:async path=>path.endsWith('/fittings')?[{fitting_id:1,name:'Preview Saved Rifter',description:'Example saved in-game fitting',ship_type_id:587,items:[{type_id:2048,flag:'LoSlot0',quantity:1}]}]:[],publicGet:async path=>path==="/markets/prices"?previewMoonPrices:path.startsWith("/corporations/")?{name:"Sacred Templars",ticker:"STEMP",member_count:6,tax_rate:0.1,date_founded:"2008-01-01T00:00:00Z"}:{},request:async(path,character,method,body)=>{if(path==='/characters/affiliation')return {pages:1,data:body.map(id=>({character_id:id,corporation_id:668298004}))};if(path==='/universe/names')return {data:body.map(id=>({id,name:id===668298004?'Sacred Templars':'Example '+id}))};const type=Number(new URL('https://esi.evetech.net'+path).searchParams.get('type_id'));const sell=type===9848?85000:1500000;return {pages:1,expires:Date.now()+3600000,data:[{type_id:type,location_id:60003760,is_buy_order:false,volume_remain:10000,price:sell},{type_id:type,location_id:60003760,is_buy_order:true,volume_remain:10000,price:sell*0.9}]};}},
 });
 db.prepare("INSERT OR REPLACE INTO service_plugin_settings(plugin,enabled) VALUES('wealth',1)").run();
+// Wealth prices: the preview's Forge order book for every type the sample pilots hold, stored the way the shared pull saves it.
+{const ids=new Set();for(const r of db.prepare("SELECT data FROM snapshots WHERE kind IN ('assets','market','contracts','clones','industry')").all()){let d;try{d=JSON.parse(r.data);}catch{continue;}
+ for(const i of d.items||[])ids.add(i.type_id);for(const o of d.active||[])ids.add(o.type_id);for(const c of d.contracts||[])for(const i of c.items||[])ids.add(i.type_id);
+ for(const i of d.active_implants||[])ids.add(typeof i==='object'?i.id:i);for(const j of d.jobs||[])ids.add(j.product_type_id);}
+ const prices=Object.fromEntries([...ids].filter(Number.isSafeInteger).map(id=>{const sell=id===9848?85000:1500000;return [id,[sell*0.9,sell]];}));
+ db.prepare('INSERT OR REPLACE INTO public_cache VALUES(?,?,?)').run(FORGE_BOOK_KEY,JSON.stringify({updated:Date.now(),pages:1,orders:0,prices}),Date.now()+FORGE_BOOK_TTL);}
 // Wealth corporations: Example Main is Accountant in an alt corporation (wallets and orders come from a saved copy kept fresh
 // for the preview); Example Scout is in a second corporation where none of the pilots can read the wallets.
 navStore(db);

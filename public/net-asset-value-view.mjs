@@ -66,20 +66,39 @@ function deltas(total,history,esc,now=Date.now()){
 // Pure page body, given the app's shared helpers (app.js esc/table/num/date/empty).
 // Collapsible sections keep their open state across re-renders (refresh polling, chart mode); `open` overrides the defaults.
 export const WEALTH_SECTIONS={how:false,characters:true,corporations:false,holdings:true,places:false,unpriced:false};
+// Search and alts, like the Planetary Industry filter bar: rows stay in the page and are hidden client-side, so
+// filtering never revalues. Alts are hidden by default and still count in every total.
+export function wealthRowVisible({text='',alt=false},{q='',alts=false}={}){
+ return (alts||!alt)&&String(text).toLowerCase().includes(String(q).trim().toLowerCase());
+}
+export function wealthFilterSummary(rows,filter={}){
+ const hiddenAlts=rows.filter(r=>r.alt&&!filter.alts).length,shown=rows.filter(r=>wealthRowVisible(r,filter)).length;
+ return [hiddenAlts?hiddenAlts+' alt'+(hiddenAlts===1?'':'s')+' hidden · still counted in every total':'',String(filter.q||'').trim()?shown+' of '+rows.length+' rows match':''].filter(Boolean).join(' · ');
+}
+export function wealthFilterBar(filter={},{esc=plain}={}){
+ return `<div class="pi-status-filters wealth-filters" role="group" aria-label="Filter Wealth"><label class="pi-search-label">Search<input id="wealth-search" type="search" maxlength="150" placeholder="Character, corporation, item or place…" value="${esc(filter.q||'')}"></label><button type="button" data-wealth-clear>Clear</button><small>Filters the tables below · totals always include every pilot</small><small id="wealth-filter-count" role="status"></small><button class="pi-filter-alts" data-wealth-alts aria-pressed="${!!filter.alts}">${filter.alts?'Hide alts':'Show alts'}</button></div>`;
+}
+// Re-applies the filter to rows already on the page (typing, the alts toggle) without redrawing.
+export function applyWealthFilter(root,filter){
+ const rows=[...root.querySelectorAll('[data-wealth-row]')].map(el=>({el,text:el.dataset.wealthSearch||'',alt:el.hasAttribute('data-wealth-alt')}));
+ for(const r of rows)r.el.hidden=!wealthRowVisible(r,filter);
+ const count=root.querySelector('#wealth-filter-count');if(count)count.textContent=wealthFilterSummary(rows,filter);
+}
+
 // Include or exclude each corporation your pilots belong to: its wallets and its market orders, separately.
-export function corporationsPanel(corporations,{esc=plain,table,section}){
+export function corporationsPanel(corporations,{esc=plain,table,section,row=()=>''}){
  if(!corporations?.length)return '';
  const included=corporations.filter(c=>c.wallets||c.orders).length;
  const toggle=(c,kind,label,disabled,note)=>`<label class="wealth-corp-toggle"><input type="checkbox" data-wealth-corp="${Number(c.id)}" data-wealth-corp-kind="${kind}"${c[kind]?' checked':''}${disabled?' disabled':''}> ${label}</label><br><small class="muted">${esc(note)}</small>`;
  return `<details class="panel compact" ${section('corporations')}><summary>Corporations · ${included?included+' of '+corporations.length+' included':'none included'}</summary>
   <p class="muted">Corporation wallets and market orders are left out unless you include them here. Include alt corporations you own; leave out shared corporations whose ISK is not yours.</p>
-  ${table(['Corporation','Your pilots','Wallets','Market orders'],corporations.map(c=>`<tr><td><span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/corporations/${Number(c.id)}/logo?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span></td><td>${esc(c.pilots.join(', '))}</td>
+  ${table(['Corporation','Your pilots','Wallets','Market orders'],corporations.map(c=>`<tr${row(c.name+' '+c.pilots.join(' '))}><td><span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/corporations/${Number(c.id)}/logo?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span></td><td>${esc(c.pilots.join(', '))}</td>
    <td>${toggle(c,'wallets','Include',!c.wallet_reader&&!c.wallets,c.wallet_reader?'Read through '+c.wallet_reader:'Needs a pilot with Accountant, Junior Accountant or Director')}</td>
    <td>${toggle(c,'orders','Include',false,c.orders_reader?'All corporation orders, read through '+c.orders_reader:'Only orders your pilots placed for it · Accountant, Trader or Director reads all')}</td></tr>`))}
  </details>`;
 }
 
-export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900,open={}}){
+export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900,open={},filter={},altIds=new Set()}){
  if(!d?.nav)return d?.refreshing?empty('Valuing your pilots’ assets','The first run prices every item at Jita and can take a minute or two. This page updates by itself.')
   :`${empty('No valuation yet','Sync your pilots, then value them.')}<div class="actions"><button data-wealth-refresh>Value now</button></div>`;
  const nav=d.nav,s=d.status||{},imp=nav.implants||{},bp=nav.skipped?.blueprints||{originals:0,copies:0},excluded=Object.entries(nav.skipped?.excluded||{});
@@ -88,16 +107,19 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
  const missing=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>!c.coverage?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
  const failed=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>c.errors?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
  const notices=[
+  s.price_error&&!s.price_failures?`The latest Forge price pull failed; prices from ${date(s.prices_updated)} are used until the next pull.`:'',
   s.price_failures?`${num(s.price_failures)} item type${s.price_failures===1?'':'s'} could not be priced at Jita this time; those items are not counted and today’s history point was not saved.`:'',
   (s.missing_snapshots||[]).length?`No saved assets or wallet yet for ${s.missing_snapshots.join(', ')}. Sync those pilots; today’s history point was not saved.`:'',
   s.contract_items_pending?`${num(s.contract_items_pending)} open contract${s.contract_items_pending===1?'':'s'} you issued still await${s.contract_items_pending===1?'s':''} item details from the next syncs; their goods are not counted yet and no history point was saved.`:'',
   (s.corporation_failures||[]).length?`Could not read ${s.corporation_failures.join(', ')} from EVE; the last saved copy is used where there is one and this history point was not saved.`:'',
   failed.length?`Latest sync failed · ${failed.map(([n,l])=>n+' ('+l.join(', ')+')').join('; ')}. Previous data retained where available.`:''
  ].filter(Boolean);
+ // Filterable rows carry their search text; alts are marked and hidden unless shown.
+ const filterRows=[],row=(text,alt=false)=>{filterRows.push({text,alt});return ` data-wealth-row data-wealth-search="${esc(String(text).toLowerCase())}"${alt?' data-wealth-alt':''}${wealthRowVisible({text,alt},filter)?'':' hidden'}`;};
  const section=key=>`data-wealth-section="${key}"${(open[key]??WEALTH_SECTIONS[key])?' open':''}`;
  const stat=(title,value,note)=>`<div class="card"><small>${esc(title)}</small><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`;
  return `<div class="wealth-page">
- <div class="compact-data-status"><small>Valued ${date(d.generated_at)} · ${num(s.prices)} Jita 4-4 prices (ESI order book) · ${num(s.volumes_checked)} of ${num(s.volumes_requested??s.volumes_checked)} Forge 30-day volumes${d.refreshing?' · refreshing…':''}</small>${notices.map(n=>`<p class="notice error">${esc(n)}</p>`).join('')}</div>
+ <div class="compact-data-status"><small>Valued ${date(d.generated_at)} · ${s.prices_updated?'Jita prices from '+date(s.prices_updated):num(s.prices)+' Jita 4-4 prices'} · ${num(s.volumes_checked)} of ${num(s.volumes_requested??s.volumes_checked)} Forge 30-day volumes${d.refreshing?' · refreshing…':''}</small>${notices.map(n=>`<p class="notice error">${esc(n)}</p>`).join('')}</div>
  <section class="panel compact wealth-hero">
   <small class="muted">Net asset value</small>
   <div class="wealth-big" title="${esc(num(nav.total))} ISK">${esc(compactIsk(nav.total))}</div>
@@ -113,16 +135,17 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
   ${excluded.length?`<p class="muted">Excluded: ${excluded.map(([name,qty])=>`${esc(name)} × ${num(qty)}`).join(', ')}</p>`:''}
   <p class="muted">30-day volume checked for ${num(s.volumes_checked)} high-value types. Goods inside your outstanding courier contracts are not counted; collateral on couriers you are hauling is.</p>
  </details>
+ ${wealthFilterBar(filter,{esc})}
  <details class="panel compact" ${section('characters')}><summary>By character · ${num(pilotRows.length)} pilots${corpRows.length?' · '+num(corpRows.length)+(corpRows.length===1?' corporation':' corporations'):''}</summary>
   ${table(['Character','Total','Wallet','Items','Ships and fits','On sale','Escrow','Contracts','In production','Implants · not counted','Assets and wallet as of'],
-   nav.characters.map(c=>`<tr><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.corporation?'—':c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
+   nav.characters.map(c=>`<tr${row(c.name,!c.corporation&&altIds.has(c.id))}><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.corporation?'—':c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
   ${missing.length?`<p class="muted">Not synced yet · ${missing.map(([n,l])=>esc(n)+' ('+esc(l.join(', '))+')').join('; ')}. Hiding the Market or Industry page pauses those syncs.</p>`:''}
  </details>
- ${corporationsPanel(d.corporations,{esc,table,section})}
+ ${corporationsPanel(d.corporations,{esc,table,section,row})}
  <details class="panel compact" ${section('holdings')}><summary>Where the value is · ${nav.top_items[0]?'biggest '+esc(nav.top_items[0].name)+' '+esc(compactIsk(nav.top_items[0].value))+' · ':''}${num(nav.top_items.length)} holdings</summary>
-  ${table(['Item','Quantity','Jita buy','Value','Share','Too thin'],nav.top_items.map(r=>`<tr><td><img class="wealth-type-icon" src="https://images.evetech.net/types/${Number(r.type_id)}/icon?size=32" alt="" loading="lazy"> ${esc(r.name)}</td><td>${num(r.qty)}</td><td>${esc(compactIsk(r.unit))}</td><td><strong>${esc(compactIsk(r.value))}</strong></td><td>${pct(r.share)}</td><td>${r.excess>0?esc(compactIsk(r.excess)):''}</td></tr>`))}
-  <details ${section('places')}><summary>Places · ${num(nav.places.length)}</summary>${table(['Place','Value'],nav.places.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(compactIsk(p.value))}</td></tr>`))}</details>
-  <details ${section('unpriced')}><summary>Unpriced items · ${num(nav.unpriced.length)} · no Jita buy order</summary>${nav.unpriced.length?table(['Item','Quantity'],nav.unpriced.map(u=>`<tr><td>${esc(u.name)}</td><td>${num(u.qty)}</td></tr>`)):'<p class="muted">Every holding has a Jita buy order.</p>'}</details>
+  ${table(['Item','Quantity','Jita buy','Value','Share','Too thin'],nav.top_items.map(r=>`<tr${row(r.name)}><td><img class="wealth-type-icon" src="https://images.evetech.net/types/${Number(r.type_id)}/icon?size=32" alt="" loading="lazy"> ${esc(r.name)}</td><td>${num(r.qty)}</td><td>${esc(compactIsk(r.unit))}</td><td><strong>${esc(compactIsk(r.value))}</strong></td><td>${pct(r.share)}</td><td>${r.excess>0?esc(compactIsk(r.excess)):''}</td></tr>`))}
+  <details ${section('places')}><summary>Places · ${num(nav.places.length)}</summary>${table(['Place','Value'],nav.places.map(p=>`<tr${row(p.name)}><td>${esc(p.name)}</td><td>${esc(compactIsk(p.value))}</td></tr>`))}</details>
+  <details ${section('unpriced')}><summary>Unpriced items · ${num(nav.unpriced.length)} · no Jita buy order</summary>${nav.unpriced.length?table(['Item','Quantity'],nav.unpriced.map(u=>`<tr${row(u.name)}><td>${esc(u.name)}</td><td>${num(u.qty)}</td></tr>`)):'<p class="muted">Every holding has a Jita buy order.</p>'}</details>
  </details>
  </div>`;
 }
@@ -139,8 +162,17 @@ export function overviewNavCard(d,{esc=plain}={}){
 export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refresh,toast}){
  let timer=null,chartMode='total';const open={};
  document.addEventListener('toggle',e=>{const key=e.target.dataset?.wealthSection;if(key&&e.target.isConnected)open[key]=e.target.open;},true);
+ // Search and alts filter, saved per main like the other pages (alts hidden by default).
+ let filter={q:'',alts:false},filterScope='';
+ const loadFilter=()=>{const {me}=context(),key='tools-wealth-view:'+me?.main_id+':'+(me?.inspect?.name||'self');if(key===filterScope)return;filterScope=key;try{const v=JSON.parse(localStorage.getItem(key)||'{}');filter={q:String(v.q||'').slice(0,150),alts:v.alts===true};}catch{filter={q:'',alts:false};}};
+ const saveFilter=()=>{try{localStorage.setItem(filterScope,JSON.stringify(filter));}catch{}};
+ const altIds=()=>new Set((context().chars||[]).filter(c=>c.parent_id&&c.parent_id!==c.id).map(c=>c.id));
+ const root=()=>context().page==='wealth'&&document.querySelector('.wealth-page');
+ const refilter=()=>{const r=root();if(r)applyWealthFilter(r,filter);};
+ document.addEventListener('input',e=>{if(e.target.id!=='wealth-search'||!root())return;filter.q=e.target.value.slice(0,150);saveFilter();refilter();});
  async function render(page){
   if(page!=='wealth')return null;
+  loadFilter();
   const d=await api('/net-asset-value');
   clearTimeout(timer);
   // While a valuation runs, poll quietly and re-render once when it finishes, so the page does not redraw every few seconds.
@@ -148,7 +180,8 @@ export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refr
   if(d.refreshing)poll();
   // Draw the chart at the content width so its text matches the rest of the page (panel padding ≈ 34px).
   const chartWidth=Math.max(320,(document.querySelector('#content')?.clientWidth||934)-34);
-  return intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(d,{esc,table,num,date,empty,chartMode,chartWidth,open});
+  setTimeout(refilter); // fills the filter count once the page is on screen
+  return intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(d,{esc,table,num,date,empty,chartMode,chartWidth,open,filter,altIds:altIds()});
  }
  document.addEventListener('change',async e=>{
   const box=e.target.closest?.('input[data-wealth-corp]');if(!box)return;
@@ -159,6 +192,9 @@ export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refr
   catch(error){toast(error.message);box.checked=!box.checked;boxes.forEach(b=>b.disabled=false);}
  });
  document.addEventListener('click',async e=>{
+  const alts=e.target.closest('[data-wealth-alts]');
+  if(alts&&root()){filter.alts=!filter.alts;saveFilter();alts.setAttribute('aria-pressed',String(filter.alts));alts.textContent=filter.alts?'Hide alts':'Show alts';refilter();return;}
+  if(e.target.closest('[data-wealth-clear]')&&root()){filter.q='';saveFilter();const input=document.querySelector('#wealth-search');if(input)input.value='';refilter();return;}
   const mode=e.target.closest('button[data-wealth-chart]');
   if(mode){chartMode=mode.dataset.wealthChart==='parts'?'parts':'total';try{await refresh();}catch(error){toast(error.message);}return;}
   const b=e.target.closest('button[data-wealth-refresh]');if(!b)return;

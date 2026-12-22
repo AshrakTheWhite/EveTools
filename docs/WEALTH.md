@@ -28,8 +28,8 @@
 | Input | Where it comes from | Freshness |
 | --- | --- | --- |
 | Assets, wallet, market orders, contracts, industry jobs, clones | Each pilot's saved sync snapshots (`/characters/{id}/assets`, `/wallet`, `/orders`, `/contracts` and `/contracts/{id}/items`, `/industry/jobs`, `/clones` and `/implants`) | As of the pilot's last sync; Wealth shows each pilot's assets/wallet time |
-| Jita buy and sell | ESI `/markets/10000002/orders?order_type=all&type_id=…`, best orders at Jita IV - Moon 4 (station 60003760), through the shared Jita reader also used by Planetary Industry and Buyback | Cached until ESI's expiry (about 5 minutes) |
-| 30-day volume | ESI `/markets/10000002/history?type_id=…`, only for stacks worth 10M ISK or more | Shared public ESI cache |
+| Jita buy and sell | One pull of the whole Forge order book, ESI `/markets/10000002/orders?order_type=all&page=…` (every page, no `type_id`), keeping the best buy and sell at Jita IV - Moon 4 (station 60003760) per type. Stored once in `public_cache` (`/tools/forge-book`) and shared by every user. Valuations between pulls make no price requests | Reused for 3 hours. If a pull fails, the previous table is used for up to 6 hours, with a notice; after that the run is incomplete and saves no history point. The page shows "Jita prices from …" |
+| 30-day volume | ESI `/markets/10000002/history?type_id=…`, only for stacks worth 10M ISK or more; at most 50 new histories per valuation, the rest are read on later runs and count in full until then | Shared public ESI cache |
 | Manufacturing output per run | Bundled CCP blueprint data (`lib/manufacturing-recipes.json`) | Static data release |
 | Corporation wallets and orders (only corporations you include) | ESI `/corporations/{id}/wallets` and `/corporations/{id}/orders`, read through one of your pilots; which corporation each pilot is in comes from its roles snapshot | Reused for 20 minutes |
 
