@@ -31,8 +31,19 @@
 | Jita buy and sell | ESI `/markets/10000002/orders?order_type=all&type_id=…`, best orders at Jita IV - Moon 4 (station 60003760), through the shared Jita reader also used by Planetary Industry and Buyback | Cached until ESI's expiry (about 5 minutes) |
 | 30-day volume | ESI `/markets/10000002/history?type_id=…`, only for stacks worth 10M ISK or more | Shared public ESI cache |
 | Manufacturing output per run | Bundled CCP blueprint data (`lib/manufacturing-recipes.json`) | Static data release |
+| Corporation wallets and orders (only corporations you include) | ESI `/corporations/{id}/wallets` and `/corporations/{id}/orders`, read through one of your pilots; which corporation each pilot is in comes from its roles snapshot | Reused for 20 minutes |
 
 Orders a pilot placed for its corporation and contracts issued for the corporation are the corporation's, so personal NAV leaves them out. If a 30-day volume cannot be read, the stack counts in full rather than being written down.
+
+## Corporations
+
+The **Corporations** section lists every player corporation your linked pilots are in, so alt corporations can be counted. For each one, include its **wallets** and its **market orders** separately; both are off by default, so a shared corporation whose ISK is not yours never inflates your NAV.
+
+- Wallets add every division's balance. They need a pilot in that corporation with Accountant, Junior Accountant or Director.
+- Orders count like a pilot's: sell orders at item value, buy orders as escrowed ISK. With a pilot holding Accountant, Trader or Director, every corporation order counts; without one, only the orders your own pilots placed for that corporation.
+- Included corporations appear as their own rows under **By character**. If a corporation read fails, the last saved copy is used and that hour's history point is not saved.
+
+Corporation hangars and contracts are not counted.
 
 ## Data and refresh
 

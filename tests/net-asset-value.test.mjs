@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS} from '../lib/net-asset-value.mjs';
+import {unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
 import {managementStore} from '../lib/management.mjs';
 import {netAssetValueView,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
@@ -248,7 +248,7 @@ test('Wealth route disabled by default and guards inspection and recruit access'
  const dir=mkdtempSync(join(tmpdir(),'tools-wealth-plugin-')),db=openStore(dir);
  try{
   db.exec("CREATE TABLE service_plugin_settings(plugin TEXT PRIMARY KEY,enabled INTEGER); INSERT INTO users VALUES(1,101,'Pilot',0)");
-  let handler;const plugin=netAssetValueRoutes({get:(path,fn)=>{handler=fn}},{db,eve:{},cat:{},jitaQuotes:async()=>({})});
+  let handler;const plugin=netAssetValueRoutes({get:(path,fn)=>{handler=fn},post:()=>{}},{db,eve:{},cat:{},jitaQuotes:async()=>({})});
   const req={session:{user_id:1,main_id:101},query:{}},statuses=[],res={sendStatus:s=>statuses.push(s),json:()=>assert.fail('disabled or restricted response must not expose NAV')};
   handler(req,res);await plugin.tick();db.exec("INSERT INTO service_plugin_settings VALUES('wealth',1)");handler({...req,inspect:{}},res);handler({...req,recruit:true},res);
   assert.deepEqual(statuses,[403,403,403]);
@@ -275,4 +275,76 @@ test('collapsible sections keep the open state the user chose',()=>{
  assert.doesNotMatch(netAssetValueView(d,helpers),/data-wealth-section="how" open/);
  const html=netAssetValueView(d,{...helpers,open:{how:true,characters:false}});
  assert.match(html,/data-wealth-section="how" open/);assert.doesNotMatch(html,/data-wealth-section="characters" open/);
+});
+
+// Corporations: three pilots, two in an alt corporation (one an Accountant who can read its wallets), one in an NPC corporation.
+function corpFixture(db){
+ db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+ const scopes=JSON.stringify([CORP_WALLET_SCOPE,CORP_ORDER_SCOPE]);
+ for(const [id,name,s] of [[101,'Alpha','[]'],[102,'Banker',JSON.stringify([CORP_WALLET_SCOPE])],[103,'Rookie',scopes]])db.prepare("INSERT INTO characters VALUES(?,1,?,'owner','encrypted',?,0,0)").run(id,name,s);
+ const snap=(id,kind,data)=>db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(id,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+ snap(101,'roles',{corporation_id:98000001,corporation_name:'Alt Holdings',roles:[]});
+ snap(102,'roles',{corporation_id:98000001,corporation_name:'Alt Holdings',roles:['Accountant']});
+ snap(103,'roles',{corporation_id:1000125,corporation_name:'Center for Advanced Studies',roles:[]});
+ for(const id of [101,102,103]){snap(id,'assets',{items:[],locations:{}});snap(id,'wallet',{balance:100});}
+ snap(101,'market',{active:[{order_id:7,type_id:10,is_buy_order:true,escrow:50,volume_remain:1,location_id:JITA_STATION,is_corporation:true}]});
+}
+function corpEve(){
+ const calls=[];
+ return {calls,
+  async get(path){calls.push(path);if(path==='/corporations/98000001/wallets')return [{division:1,balance:1000},{division:2,balance:500}];throw Object.assign(Error('down'),{status:503});},
+  async request(path){calls.push(path);if(path.startsWith('/corporations/98000001/orders'))return {data:[{order_id:7,type_id:10,is_buy_order:true,escrow:50,volume_remain:1,location_id:JITA_STATION},{order_id:8,type_id:10,is_buy_order:true,escrow:25,volume_remain:1,location_id:JITA_STATION}],pages:1};throw Object.assign(Error('down'),{status:503});},
+  async publicGet(){return [];}};
+}
+
+test('player corporations of linked pilots are listed with readers and left out by default',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  navStore(db);corpFixture(db);
+  const corps=navCorporations(db,1);
+  assert.equal(corps.length,1,'NPC corporations are not offered');
+  assert.deepEqual({...corps[0],pilot_ids:undefined},{id:98000001,name:'Alt Holdings',pilots:['Alpha','Banker'],pilot_ids:undefined,wallet_reader:{id:102,name:'Banker'},orders_reader:null,wallets:false,orders:false});
+  saveNavCorporation(db,1,98000001,{wallets:true,orders:false});
+  assert.equal(navCorporations(db,1)[0].wallets,true);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an included corporation adds its wallets and orders; excluded ones add nothing',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  const eve=corpEve(),service=netAssetValueService(db,eve,{type},async()=>[]);
+  assert.equal((await service.compute(1,101)).nav.total,300,'pilot wallets only; the pilot corporation order is the corporation’s');
+  assert.equal(eve.calls.length,0,'nothing is read for excluded corporations');
+  saveNavCorporation(db,1,98000001,{wallets:false,orders:true});
+  let r=await service.compute(1,101);
+  assert.equal(r.nav.total,350,'without a Trader or Accountant only orders our pilots placed for the corporation count');
+  assert.equal(r.nav.parts.buy_escrow,50);
+  saveNavCorporation(db,1,98000001,{wallets:true,orders:true});
+  db.prepare("UPDATE characters SET scopes=? WHERE id=101").run(JSON.stringify([CORP_ORDER_SCOPE]));
+  db.prepare("UPDATE snapshots SET data=? WHERE character_id=101 AND kind='roles'").run(JSON.stringify({corporation_id:98000001,corporation_name:'Alt Holdings',roles:['Trader']}));
+  r=await service.compute(1,101);
+  assert.equal(r.nav.total,300+1500+75,'all corporation divisions and every corporation order, each order once');
+  const corp=r.nav.characters.find(c=>c.corporation);
+  assert.equal(corp.name,'Alt Holdings');assert.equal(corp.wallets,1500);assert.equal(corp.buy_escrow,75);
+  const calls=eve.calls.length;await service.compute(1,101);
+  assert.equal(eve.calls.length,calls,'corporation reads are reused for a while');
+  const html=netAssetValueView({...r,history:[],corporations:service.read(1,101).corporations},helpers);
+  assert.match(html,/data-wealth-corp="98000001" data-wealth-corp-kind="wallets" checked/);
+  assert.match(html,/Read through Banker/);assert.match(html,/· corporation/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed corporation read is reported and keeps the history point out',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  const eve={...corpEve(),async get(){throw Object.assign(Error('Access denied by EVE; check character permissions'),{status:403});}};
+  const service=netAssetValueService(db,eve,{type},async()=>[]);
+  saveNavCorporation(db,1,98000001,{wallets:true,orders:false});
+  const r=await service.compute(1,101);
+  assert.equal(r.status.degraded,true);assert.deepEqual(r.status.corporation_failures,['Alt Holdings wallets']);
+  assert.equal(service.history(1).length,0);
+  assert.match(netAssetValueView({...r,history:[]},helpers),/Could not read Alt Holdings wallets/);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

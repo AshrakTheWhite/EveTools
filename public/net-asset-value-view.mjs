@@ -65,18 +65,33 @@ function deltas(total,history,esc,now=Date.now()){
 
 // Pure page body, given the app's shared helpers (app.js esc/table/num/date/empty).
 // Collapsible sections keep their open state across re-renders (refresh polling, chart mode); `open` overrides the defaults.
-export const WEALTH_SECTIONS={how:false,characters:true,holdings:true,places:false,unpriced:false};
+export const WEALTH_SECTIONS={how:false,characters:true,corporations:false,holdings:true,places:false,unpriced:false};
+// Include or exclude each corporation your pilots belong to: its wallets and its market orders, separately.
+export function corporationsPanel(corporations,{esc=plain,table,section}){
+ if(!corporations?.length)return '';
+ const included=corporations.filter(c=>c.wallets||c.orders).length;
+ const toggle=(c,kind,label,disabled,note)=>`<label class="wealth-corp-toggle"><input type="checkbox" data-wealth-corp="${Number(c.id)}" data-wealth-corp-kind="${kind}"${c[kind]?' checked':''}${disabled?' disabled':''}> ${label}</label><br><small class="muted">${esc(note)}</small>`;
+ return `<details class="panel compact" ${section('corporations')}><summary>Corporations · ${included?included+' of '+corporations.length+' included':'none included'}</summary>
+  <p class="muted">Corporation wallets and market orders are left out unless you include them here. Include alt corporations you own; leave out shared corporations whose ISK is not yours.</p>
+  ${table(['Corporation','Your pilots','Wallets','Market orders'],corporations.map(c=>`<tr><td><span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/corporations/${Number(c.id)}/logo?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span></td><td>${esc(c.pilots.join(', '))}</td>
+   <td>${toggle(c,'wallets','Include',!c.wallet_reader&&!c.wallets,c.wallet_reader?'Read through '+c.wallet_reader:'Needs a pilot with Accountant, Junior Accountant or Director')}</td>
+   <td>${toggle(c,'orders','Include',false,c.orders_reader?'All corporation orders, read through '+c.orders_reader:'Only orders your pilots placed for it · Accountant, Trader or Director reads all')}</td></tr>`))}
+ </details>`;
+}
+
 export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900,open={}}){
  if(!d?.nav)return d?.refreshing?empty('Valuing your pilots’ assets','The first run prices every item at Jita and can take a minute or two. This page updates by itself.')
   :`${empty('No valuation yet','Sync your pilots, then value them.')}<div class="actions"><button data-wealth-refresh>Value now</button></div>`;
  const nav=d.nav,s=d.status||{},imp=nav.implants||{},bp=nav.skipped?.blueprints||{originals:0,copies:0},excluded=Object.entries(nav.skipped?.excluded||{});
- const face=c=>`<span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/characters/${Number(c.id)}/portrait?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong></span>`;
- const missing=nav.characters.map(c=>[c.name,COVERAGE.filter(([k])=>!c.coverage?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
- const failed=nav.characters.map(c=>[c.name,COVERAGE.filter(([k])=>c.errors?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
+ const face=c=>`<span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/${c.corporation?'corporations':'characters'}/${Number(c.id)}/${c.corporation?'logo':'portrait'}?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong>${c.corporation?' <span class="muted">· corporation</span>':''}</span>`;
+ const pilotRows=nav.characters.filter(c=>!c.corporation),corpRows=nav.characters.filter(c=>c.corporation);
+ const missing=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>!c.coverage?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
+ const failed=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>c.errors?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
  const notices=[
   s.price_failures?`${num(s.price_failures)} item type${s.price_failures===1?'':'s'} could not be priced at Jita this time; those items are not counted and today’s history point was not saved.`:'',
   (s.missing_snapshots||[]).length?`No saved assets or wallet yet for ${s.missing_snapshots.join(', ')}. Sync those pilots; today’s history point was not saved.`:'',
   s.contract_items_pending?`${num(s.contract_items_pending)} open contract${s.contract_items_pending===1?'':'s'} you issued still await${s.contract_items_pending===1?'s':''} item details from the next syncs; their goods are not counted yet and no history point was saved.`:'',
+  (s.corporation_failures||[]).length?`Could not read ${s.corporation_failures.join(', ')} from EVE; the last saved copy is used where there is one and this history point was not saved.`:'',
   failed.length?`Latest sync failed · ${failed.map(([n,l])=>n+' ('+l.join(', ')+')').join('; ')}. Previous data retained where available.`:''
  ].filter(Boolean);
  const section=key=>`data-wealth-section="${key}"${(open[key]??WEALTH_SECTIONS[key])?' open':''}`;
@@ -98,11 +113,12 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
   ${excluded.length?`<p class="muted">Excluded: ${excluded.map(([name,qty])=>`${esc(name)} × ${num(qty)}`).join(', ')}</p>`:''}
   <p class="muted">30-day volume checked for ${num(s.volumes_checked)} high-value types. Goods inside your outstanding courier contracts are not counted; collateral on couriers you are hauling is.</p>
  </details>
- <details class="panel compact" ${section('characters')}><summary>By character · ${num(nav.characters.length)} pilots</summary>
+ <details class="panel compact" ${section('characters')}><summary>By character · ${num(pilotRows.length)} pilots${corpRows.length?' · '+num(corpRows.length)+(corpRows.length===1?' corporation':' corporations'):''}</summary>
   ${table(['Character','Total','Wallet','Items','Ships and fits','On sale','Escrow','Contracts','In production','Implants · not counted','Assets and wallet as of'],
-   nav.characters.map(c=>`<tr><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
+   nav.characters.map(c=>`<tr><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.corporation?'—':c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
   ${missing.length?`<p class="muted">Not synced yet · ${missing.map(([n,l])=>esc(n)+' ('+esc(l.join(', '))+')').join('; ')}. Hiding the Market or Industry page pauses those syncs.</p>`:''}
  </details>
+ ${corporationsPanel(d.corporations,{esc,table,section})}
  <details class="panel compact" ${section('holdings')}><summary>Where the value is · ${nav.top_items[0]?'biggest '+esc(nav.top_items[0].name)+' '+esc(compactIsk(nav.top_items[0].value))+' · ':''}${num(nav.top_items.length)} holdings</summary>
   ${table(['Item','Quantity','Jita buy','Value','Share','Too thin'],nav.top_items.map(r=>`<tr><td><img class="wealth-type-icon" src="https://images.evetech.net/types/${Number(r.type_id)}/icon?size=32" alt="" loading="lazy"> ${esc(r.name)}</td><td>${num(r.qty)}</td><td>${esc(compactIsk(r.unit))}</td><td><strong>${esc(compactIsk(r.value))}</strong></td><td>${pct(r.share)}</td><td>${r.excess>0?esc(compactIsk(r.excess)):''}</td></tr>`))}
   <details ${section('places')}><summary>Places · ${num(nav.places.length)}</summary>${table(['Place','Value'],nav.places.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(compactIsk(p.value))}</td></tr>`))}</details>
@@ -134,6 +150,14 @@ export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refr
   const chartWidth=Math.max(320,(document.querySelector('#content')?.clientWidth||934)-34);
   return intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(d,{esc,table,num,date,empty,chartMode,chartWidth,open});
  }
+ document.addEventListener('change',async e=>{
+  const box=e.target.closest?.('input[data-wealth-corp]');if(!box)return;
+  const id=box.dataset.wealthCorp,boxes=[...document.querySelectorAll('input[data-wealth-corp="'+id+'"]')];
+  const pick=kind=>!!boxes.find(b=>b.dataset.wealthCorpKind===kind)?.checked;
+  boxes.forEach(b=>b.disabled=true);
+  try{await api('/net-asset-value/corporations/'+id,{wallets:pick('wallets'),orders:pick('orders')});await refresh();}
+  catch(error){toast(error.message);box.checked=!box.checked;boxes.forEach(b=>b.disabled=false);}
+ });
  document.addEventListener('click',async e=>{
   const mode=e.target.closest('button[data-wealth-chart]');
   if(mode){chartMode=mode.dataset.wealthChart==='parts'?'parts':'total';try{await refresh();}catch(error){toast(error.message);}return;}

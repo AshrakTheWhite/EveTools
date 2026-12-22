@@ -4,6 +4,8 @@
 
 Wealth ships as an opt-in service plugin, off by default, as in STEMP Tools v1.1.3: enable it in **Admin → Plugins**. Disabling it hides the page and the Overview card and pauses background valuation; saved history is kept. No new EVE scopes are required. Each pilot can still hide the page from Settings.
 
+Wealth can also count alt corporations: the Corporations section lists each player corporation your pilots are in, with separate switches for its wallets and its market orders (both off by default). Wallets need a pilot with Accountant, Junior Accountant or Director; orders read in full with Accountant, Trader or Director, otherwise only the orders your pilots placed for that corporation count. Sections on the Wealth page now keep the open or closed state you chose while a valuation refreshes.
+
 # EveTools v1.0.3 - Expanded update (6 December 2026)
 
 - Personal and Corporation Wallet: FIFO trading profit, fees, estimated stock and age, cash-flow charts, spending breakdowns, character/division comparisons, saved filters and CSV exports. Unknown purchase costs remain explicit; division stock stays separate unless pooled.
