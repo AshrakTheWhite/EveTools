@@ -240,3 +240,17 @@ test('a failed or malformed volume read leaves the stack counted in full',async(
   assert.equal(result.nav.total,100e6);assert.equal(result.status.volumes_checked,0);assert.equal(result.status.volumes_requested,1);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('Wealth route disabled by default and guards inspection and recruit access',async()=>{
+ const {netAssetValueRoutes}=await import('../lib/net-asset-value.mjs');
+ const {openStore}=await import('../lib/store.mjs');
+ const {mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const dir=mkdtempSync(join(tmpdir(),'tools-wealth-plugin-')),db=openStore(dir);
+ try{
+  db.exec("CREATE TABLE service_plugin_settings(plugin TEXT PRIMARY KEY,enabled INTEGER); INSERT INTO users VALUES(1,101,'Pilot',0)");
+  let handler;const plugin=netAssetValueRoutes({get:(path,fn)=>{handler=fn}},{db,eve:{},cat:{},jitaQuotes:async()=>({})});
+  const req={session:{user_id:1,main_id:101},query:{}},statuses=[],res={sendStatus:s=>statuses.push(s),json:()=>assert.fail('disabled or restricted response must not expose NAV')};
+  handler(req,res);await plugin.tick();db.exec("INSERT INTO service_plugin_settings VALUES('wealth',1)");handler({...req,inspect:{}},res);handler({...req,recruit:true},res);
+  assert.deepEqual(statuses,[403,403,403]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});

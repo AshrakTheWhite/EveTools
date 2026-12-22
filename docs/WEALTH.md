@@ -1,6 +1,6 @@
 # Wealth · Net asset value
 
-**Wealth** (sidebar, under Wallet) values everything your linked pilots own at Jita prices and keeps one history point per day. The headline also appears as a **Net Asset Value** card on Overview, with the change since the last saved day and a link to Wealth. Pilots can hide the page (and the card) from **Settings → My Characters**.
+**Wealth** (sidebar, under Wallet) values everything your linked pilots own at Jita prices and keeps hourly history for 14 days, then one point per day. The headline also appears as a **Net Asset Value** card on Overview, with the change since the last saved day and a link to Wealth. Pilots can hide the page (and the card) from **Settings → My Characters**.
 
 ## What is counted
 
@@ -41,3 +41,6 @@ The page needs each pilot's assets and wallet snapshot. Market orders, contracts
 ## History graph
 
 Each complete valuation saves a history point: hourly for the last 14 days, then the last point of each day. The graph shows the total, or **By component** stacks wallets, items, ships, sell orders, escrow, contracts and production. No point is saved when any pilot lacks assets or wallet data, a sync failed, a price read failed, or an open contract's items are still loading, so a partial read never draws a false dip. Inspecting another account does not write history, and the page is hidden during recruitment inspection.
+
+
+Enable Wealth in **Admin → Plugins** before use. Disabling it hides the page and overview card and pauses valuation ticks; existing history is retained.
