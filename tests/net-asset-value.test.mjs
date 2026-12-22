@@ -254,3 +254,25 @@ test('Wealth route disabled by default and guards inspection and recruit access'
   assert.deepEqual(statuses,[403,403,403]);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('a fresh valuation is not revalued on the next read, so the page stops polling',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  db.prepare("INSERT INTO users VALUES(1,101,'Pilot',0)").run();
+  db.prepare("INSERT INTO characters VALUES(101,1,'Alpha','owner','encrypted','[]',0,0)").run();
+  for(const [kind,data] of [['wallet',{balance:5}],['assets',{items:[],locations:{}}],['clones',{implants:[]}],['market',{orders:[]}]])db.prepare('INSERT INTO snapshots VALUES(?,?,?,?,?,NULL)').run(101,kind,JSON.stringify(data),Date.now(),Date.now()+3600000);
+  const eve=fakeEve({}),service=netAssetValueService(db,eve,{type},jitaPricing(db,eve,true));
+  assert.equal(service.read(1,101).refreshing,true);
+  await new Promise(r=>setTimeout(r,50));
+  assert.equal(service.read(1,101).refreshing,false);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('collapsible sections keep the open state the user chose',()=>{
+ const d={generated_at:Date.now(),history:[],status:{prices:1,volumes_checked:0,missing_snapshots:[]},nav:{total:1,parts:{wallets:1},illiquid_excess:0,sell_price_upside:0,implants:{total:0,count:0},
+  characters:[{id:1,name:'A',total:1,wallets:1,coverage:{},errors:{}}],top_items:[],places:[],unpriced:[],skipped:{blueprints:{originals:0,copies:0},excluded:{}}}};
+ assert.match(netAssetValueView(d,helpers),/data-wealth-section="characters" open/);
+ assert.doesNotMatch(netAssetValueView(d,helpers),/data-wealth-section="how" open/);
+ const html=netAssetValueView(d,{...helpers,open:{how:true,characters:false}});
+ assert.match(html,/data-wealth-section="how" open/);assert.doesNotMatch(html,/data-wealth-section="characters" open/);
+});

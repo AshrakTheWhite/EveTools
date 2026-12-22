@@ -64,7 +64,9 @@ function deltas(total,history,esc,now=Date.now()){
 }
 
 // Pure page body, given the app's shared helpers (app.js esc/table/num/date/empty).
-export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900}){
+// Collapsible sections keep their open state across re-renders (refresh polling, chart mode); `open` overrides the defaults.
+export const WEALTH_SECTIONS={how:false,characters:true,holdings:true,places:false,unpriced:false};
+export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900,open={}}){
  if(!d?.nav)return d?.refreshing?empty('Valuing your pilots’ assets','The first run prices every item at Jita and can take a minute or two. This page updates by itself.')
   :`${empty('No valuation yet','Sync your pilots, then value them.')}<div class="actions"><button data-wealth-refresh>Value now</button></div>`;
  const nav=d.nav,s=d.status||{},imp=nav.implants||{},bp=nav.skipped?.blueprints||{originals:0,copies:0},excluded=Object.entries(nav.skipped?.excluded||{});
@@ -77,6 +79,7 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
   s.contract_items_pending?`${num(s.contract_items_pending)} open contract${s.contract_items_pending===1?'':'s'} you issued still await${s.contract_items_pending===1?'s':''} item details from the next syncs; their goods are not counted yet and no history point was saved.`:'',
   failed.length?`Latest sync failed · ${failed.map(([n,l])=>n+' ('+l.join(', ')+')').join('; ')}. Previous data retained where available.`:''
  ].filter(Boolean);
+ const section=key=>`data-wealth-section="${key}"${(open[key]??WEALTH_SECTIONS[key])?' open':''}`;
  const stat=(title,value,note)=>`<div class="card"><small>${esc(title)}</small><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`;
  return `<div class="wealth-page">
  <div class="compact-data-status"><small>Valued ${date(d.generated_at)} · ${num(s.prices)} Jita 4-4 prices (ESI order book) · ${num(s.volumes_checked)} of ${num(s.volumes_requested??s.volumes_checked)} Forge 30-day volumes${d.refreshing?' · refreshing…':''}</small>${notices.map(n=>`<p class="notice error">${esc(n)}</p>`).join('')}</div>
@@ -89,21 +92,21 @@ export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='t
   ${historyChart(d.history,esc,chartMode,chartWidth)}
   <div class="actions"><button data-wealth-refresh ${d.refreshing?'disabled':''}>${d.refreshing?'Refreshing…':'Refresh now'}</button><small>Recalculates after each pilot sync and when you open this page (at most every 15 minutes), and about hourly in the background.</small></div>
  </section>
- <details class="panel compact"><summary>How NAV is counted · ${esc(compactIsk(nav.illiquid_excess))} too thin to sell fast · ${esc(compactIsk(nav.sell_price_upside))} upside at Jita sell · ${num(imp.count)} implants</summary>
+ <details class="panel compact" ${section('how')}><summary>How NAV is counted · ${esc(compactIsk(nav.illiquid_excess))} too thin to sell fast · ${esc(compactIsk(nav.sell_price_upside))} upside at Jita sell · ${num(imp.count)} implants</summary>
   <p class="muted">Everything is valued at the best Jita 4-4 buy order, never above the best Jita sell order, with no hauling charge. Blueprints, PLEX, skill injectors and extractors are left out. A high-value stack counts only as much as 10% of the last 30 days of The Forge volume could absorb. Implants plugged into clones cannot be sold, so they show beside the total.</p>
   <div class="wallet-overview wealth-stats">${stat('Too thin to sell fast',compactIsk(nav.illiquid_excess),'Not counted')}${stat('Upside at Jita sell',compactIsk(nav.sell_price_upside),'Not counted')}${stat('Implants in clones',compactIsk(imp.total),num(imp.count)+' implants'+(imp.unpriced?' · '+num(imp.unpriced)+' unpriced':'')+' · not counted')}${stat('Blueprints left out',num(bp.originals+bp.copies),'BPO '+num(bp.originals)+' · BPC '+num(bp.copies))}</div>
   ${excluded.length?`<p class="muted">Excluded: ${excluded.map(([name,qty])=>`${esc(name)} × ${num(qty)}`).join(', ')}</p>`:''}
   <p class="muted">30-day volume checked for ${num(s.volumes_checked)} high-value types. Goods inside your outstanding courier contracts are not counted; collateral on couriers you are hauling is.</p>
  </details>
- <details class="panel compact" open><summary>By character · ${num(nav.characters.length)} pilots</summary>
+ <details class="panel compact" ${section('characters')}><summary>By character · ${num(nav.characters.length)} pilots</summary>
   ${table(['Character','Total','Wallet','Items','Ships and fits','On sale','Escrow','Contracts','In production','Implants · not counted','Assets and wallet as of'],
    nav.characters.map(c=>`<tr><td>${face(c)}</td><td><strong>${esc(compactIsk(c.total))}</strong></td>${['wallets','assets','ships_fitted','sell_orders','buy_escrow','contracts','in_production','implants'].map(k=>`<td>${esc(compactIsk(c[k]))}</td>`).join('')}<td>${c.snapshot_updated?date(c.snapshot_updated):'Not synced'}</td></tr>`))}
   ${missing.length?`<p class="muted">Not synced yet · ${missing.map(([n,l])=>esc(n)+' ('+esc(l.join(', '))+')').join('; ')}. Hiding the Market or Industry page pauses those syncs.</p>`:''}
  </details>
- <details class="panel compact" open><summary>Where the value is · ${nav.top_items[0]?'biggest '+esc(nav.top_items[0].name)+' '+esc(compactIsk(nav.top_items[0].value))+' · ':''}${num(nav.top_items.length)} holdings</summary>
+ <details class="panel compact" ${section('holdings')}><summary>Where the value is · ${nav.top_items[0]?'biggest '+esc(nav.top_items[0].name)+' '+esc(compactIsk(nav.top_items[0].value))+' · ':''}${num(nav.top_items.length)} holdings</summary>
   ${table(['Item','Quantity','Jita buy','Value','Share','Too thin'],nav.top_items.map(r=>`<tr><td><img class="wealth-type-icon" src="https://images.evetech.net/types/${Number(r.type_id)}/icon?size=32" alt="" loading="lazy"> ${esc(r.name)}</td><td>${num(r.qty)}</td><td>${esc(compactIsk(r.unit))}</td><td><strong>${esc(compactIsk(r.value))}</strong></td><td>${pct(r.share)}</td><td>${r.excess>0?esc(compactIsk(r.excess)):''}</td></tr>`))}
-  <details><summary>Places · ${num(nav.places.length)}</summary>${table(['Place','Value'],nav.places.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(compactIsk(p.value))}</td></tr>`))}</details>
-  <details><summary>Unpriced items · ${num(nav.unpriced.length)} · no Jita buy order</summary>${nav.unpriced.length?table(['Item','Quantity'],nav.unpriced.map(u=>`<tr><td>${esc(u.name)}</td><td>${num(u.qty)}</td></tr>`)):'<p class="muted">Every holding has a Jita buy order.</p>'}</details>
+  <details ${section('places')}><summary>Places · ${num(nav.places.length)}</summary>${table(['Place','Value'],nav.places.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(compactIsk(p.value))}</td></tr>`))}</details>
+  <details ${section('unpriced')}><summary>Unpriced items · ${num(nav.unpriced.length)} · no Jita buy order</summary>${nav.unpriced.length?table(['Item','Quantity'],nav.unpriced.map(u=>`<tr><td>${esc(u.name)}</td><td>${num(u.qty)}</td></tr>`)):'<p class="muted">Every holding has a Jita buy order.</p>'}</details>
  </details>
  </div>`;
 }
@@ -118,15 +121,18 @@ export function overviewNavCard(d,{esc=plain}={}){
 
 // Page module, wired like the other app.js page UIs: render(page) returns HTML or null.
 export function netAssetValueUI({api,esc,intro,table,num,date,empty,context,refresh,toast}){
- let timer=null,chartMode='total';
+ let timer=null,chartMode='total';const open={};
+ document.addEventListener('toggle',e=>{const key=e.target.dataset?.wealthSection;if(key&&e.target.isConnected)open[key]=e.target.open;},true);
  async function render(page){
   if(page!=='wealth')return null;
   const d=await api('/net-asset-value');
   clearTimeout(timer);
-  if(d.refreshing)timer=setTimeout(()=>{if(context().page==='wealth')refresh();},4000);
+  // While a valuation runs, poll quietly and re-render once when it finishes, so the page does not redraw every few seconds.
+  const poll=()=>{timer=setTimeout(async()=>{if(context().page!=='wealth')return;try{const next=await api('/net-asset-value');if(next.refreshing)return poll();}catch{}refresh();},4000);};
+  if(d.refreshing)poll();
   // Draw the chart at the content width so its text matches the rest of the page (panel padding ≈ 34px).
   const chartWidth=Math.max(320,(document.querySelector('#content')?.clientWidth||934)-34);
-  return intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(d,{esc,table,num,date,empty,chartMode,chartWidth});
+  return intro('Wealth','Net asset value of everything your linked pilots own, valued at Jita buy prices.')+netAssetValueView(d,{esc,table,num,date,empty,chartMode,chartWidth,open});
  }
  document.addEventListener('click',async e=>{
   const mode=e.target.closest('button[data-wealth-chart]');
