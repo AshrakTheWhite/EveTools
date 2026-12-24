@@ -37,7 +37,9 @@ Orders a pilot placed for its corporation and contracts issued for the corporati
 
 ## Corporations
 
-The **Corporations** section lists every player corporation your linked pilots are in, so alt corporations can be counted. Each one has four switches, all off by default, so a shared corporation whose ISK is not yours never inflates your NAV:
+The **Corporations** section lists every player corporation your linked pilots are in, so alt corporations can be counted. Nothing is included by default, so a shared corporation whose ISK is not yours never inflates your NAV. Tick **Include** to count everything your pilots can read for that corporation; values nobody can read stay off and show why. Open **Breakdown** under it to choose the four values one by one; when only some are on, Include shows a partial tick. Changes are only staged on the page: **Save changes** sends them all in one request and starts one revaluation, and **Discard** puts the switches back. Leaving or reloading the page with unsaved changes asks first.
+
+The four values:
 
 | Switch | What counts | Needs a pilot in that corporation with | Reused for |
 | --- | --- | --- | --- |
@@ -48,7 +50,7 @@ The **Corporations** section lists every player corporation your linked pilots a
 
 Included corporations appear as their own rows under **By character**. A switched-on value that none of your pilots can read is shown as **Unavailable** with the reason, in the Corporations section and in the corporation's row, and the page says the total leaves it out. It is never shown as 0. Missing permission does not stop history points; a failed read does: the last saved copy is used where there is one, otherwise the value is Unavailable, and that hour's history point is not saved.
 
-After you change a switch, the page keeps showing the last valuation, marked as from before the change, until the new one is saved. If a pilot loses a role, the old valuation is hidden at once. Each corporation read has 60 seconds; a slower one is shown as Unavailable ("Still loading, will retry") for that valuation, the rest of NAV is saved, and the read finishes in the background for next time. Corporation data that cannot be valued only makes that value Unavailable. If a whole valuation fails, the page says why and keeps the last good one. The Corporations switches are shown even before the first valuation, so a setting can always be changed back.
+After you save, the page keeps showing the last valuation, marked as from before the change, until the new one is saved. If a pilot loses a role, the old valuation is hidden at once. Each corporation read has 60 seconds; a slower one is shown as Unavailable ("Still loading, will retry") for that valuation, the rest of NAV is saved, and the read finishes in the background for next time. Corporation data that cannot be valued only makes that value Unavailable. If a whole valuation fails, the page says why and keeps the last good one. The Corporations switches are shown even before the first valuation, so a setting can always be changed back.
 ## Data and refresh
 
 The page needs each pilot's assets and wallet snapshot. Market orders, contracts, industry and clones are added when those snapshots exist; hiding the Market or Industry page pauses those syncs, and a failed sync is reported with the previous data retained. A valuation is reused for 15 minutes or until a pilot sync saves newer data; **Refresh now** recalculates at once. In the background, the server also values each user (with the page not hidden) about once an hour.

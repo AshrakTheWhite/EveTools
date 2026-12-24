@@ -4,9 +4,9 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStore} from '../lib/store.mjs';
-import {CORP_ASSET_SCOPE,CORP_CONTRACT_SCOPE,forgeBook,FORGE_BOOK_TTL,VOLUME_READS_PER_RUN,unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
+import {netAssetValueRoutes,CORP_ASSET_SCOPE,CORP_CONTRACT_SCOPE,forgeBook,FORGE_BOOK_TTL,VOLUME_READS_PER_RUN,unitPrice,absorbable,isExcluded,collectHoldings,valueNav,summariseNav,charactersFromSnapshots,productionInProgress,netAssetValueService,pendingContractItems,saveHistoryPoint,navStore,HOURLY_DAYS,navCorporations,saveNavCorporation,CORP_WALLET_SCOPE,CORP_ORDER_SCOPE} from '../lib/net-asset-value.mjs';
 import {managementStore} from '../lib/management.mjs';
-import {netAssetValueView,wealthRowVisible,wealthFilterSummary,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
+import {netAssetValueView,corporationsPanel,corpIncludeAll,corpIncludeState,corpPendingChanges,wealthRowVisible,wealthFilterSummary,breakdownBar,historyChart,compactIsk,overviewNavCard} from '../public/net-asset-value-view.mjs';
 import {jitaPricing} from '../lib/pi.mjs';
 const JITA_STATION=60003760;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -609,4 +609,60 @@ test('a failed valuation is reported on the page instead of waiting silently',as
   service.read(1,101,{force:true});await service.wait(1);
   assert.equal(service.read(1,101).problem,null);
  }finally{console.error=quiet;db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Include switches on every corporation value your pilots can read and the box shows partial choices',()=>{
+ const corp={id:5,name:'Alt Holdings',pilots:['Banker'],wallets:false,orders:false,assets:false,contracts:false,readers:{wallets:'Banker',orders:null,assets:null,contracts:'Banker'},missing:{assets:'Needs a Director pilot'}};
+ assert.deepEqual(corpIncludeAll(corp,true),{wallets:true,orders:true,assets:false,contracts:true},'unreadable hangar assets stay off; orders always count');
+ assert.deepEqual(corpIncludeAll(corp,false),{wallets:false,orders:false,assets:false,contracts:false});
+ assert.equal(corpIncludeState(corp),'none');
+ assert.equal(corpIncludeState(corp,{wallets:true,orders:true,assets:false,contracts:true}),'all');
+ assert.equal(corpIncludeState(corp,{wallets:true,orders:false,assets:false,contracts:false}),'some');
+ const section=k=>'data-wealth-section="'+k+'"';
+ const saved=corporationsPanel([corp],{esc,table:helpers.table,section});
+ assert.match(saved,/data-wealth-corp-all aria-label="Include Alt Holdings"/);
+ assert.match(saved,/<details data-wealth-section="corp-5"><summary>Breakdown<\/summary>/,'the breakdown starts collapsed');
+ assert.match(saved,/Hangar assets unavailable: Needs a Director pilot/);
+ assert.match(saved,/No unsaved changes/);
+ assert.match(saved,/data-wealth-corp-save disabled/);
+ const staged=new Map([[5,{wallets:true,orders:false,assets:false,contracts:false}]]);
+ assert.equal(corpPendingChanges([corp],staged),1);
+ const pending=corporationsPanel([corp],{esc,table:helpers.table,section,staged,open:{'corp-5':true}});
+ assert.match(pending,/data-wealth-corp-all data-indeterminate/,'a partial choice is drawn as indeterminate');
+ assert.match(pending,/data-wealth-corp="5" data-wealth-corp-kind="wallets" checked/,'unsaved choices survive a redraw');
+ assert.match(pending,/<details data-wealth-section="corp-5" open>/,'an opened breakdown stays open');
+ assert.match(pending,/1 unsaved change</);
+ assert.doesNotMatch(pending,/data-wealth-corp-save disabled/);
+ assert.match(netAssetValueView({nav:null,refreshing:true,corporations:[corp]},{...helpers,staged}),/1 unsaved change</);
+});
+
+test('saving corporation switches in one request validates every entry, guards access and revalues once',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  db.exec("CREATE TABLE IF NOT EXISTS service_plugin_settings(plugin TEXT PRIMARY KEY,enabled INTEGER)");
+  db.prepare("INSERT INTO characters VALUES(104,1,'Second','owner','encrypted',?,0,0)").run(JSON.stringify([CORP_WALLET_SCOPE]));
+  db.prepare('INSERT OR REPLACE INTO snapshots VALUES(?,?,?,?,?,NULL)').run(104,'roles',JSON.stringify({corporation_id:98000002,corporation_name:'Second Holdings',roles:['Accountant']}),Date.now(),Date.now()+3600000);
+  const eve=corpEve(),routes={};
+  const plugin=netAssetValueRoutes({get:(p,fn)=>{routes['GET '+p]=fn;},post:(p,fn)=>{routes['POST '+p]=fn;}},{db,eve,cat:{type},jitaQuotes:async()=>[]});
+  const batch=routes['POST /api/net-asset-value/corporations'];
+  assert.ok(batch,'batch route registered');
+  const call=(body,extra={})=>{let out={};const res={sendStatus:s=>{out.status=s;},status:s=>{out.status=s;return {json:j=>{out.json=j;}};},json:j=>{out.status=200;out.json=j;}};batch({session:{user_id:1,main_id:101},query:{},body,...extra},res);return out;};
+  const all=(id,on)=>({id,wallets:on,orders:on,assets:on,contracts:on});
+  assert.equal(call({corporations:[all(98000001,true)]}).status,403,'off while the plugin is disabled');
+  db.exec("INSERT INTO service_plugin_settings VALUES('wealth',1)");
+  assert.equal(call({corporations:[all(98000001,true)]},{inspect:{}}).status,403);
+  assert.equal(call({corporations:[all(98000001,true)]},{recruit:true}).status,403);
+  assert.equal(call({corporations:[]}).status,400);
+  assert.equal(call({corporations:[{...all(98000001,true),assets:'yes'}]}).status,400);
+  assert.equal(call({corporations:[all(98000001,true),all(98000001,false)]}).status,400,'each corporation once');
+  assert.equal(call({corporations:[all(98000001,true),all(98000099,true)]}).status,404,'a corporation none of your pilots is in');
+  assert.equal(navCorporations(db,1).filter(c=>c.wallets).length,0,'a rejected batch saves nothing');
+  const ok=call({corporations:[{id:98000001,wallets:true,orders:false,assets:false,contracts:false},{id:98000002,wallets:true,orders:false,assets:false,contracts:false}]});
+  assert.equal(ok.status,200);
+  assert.equal(ok.json.refreshing,true);
+  assert.deepEqual(navCorporations(db,1).filter(c=>c.wallets).map(c=>c.id).sort(),[98000001,98000002]);
+  await plugin.wait(1);
+  assert.deepEqual(eve.calls.filter(p=>p.endsWith('/wallets')).sort(),['/corporations/98000001/wallets','/corporations/98000002/wallets'],'one revaluation reads each corporation once');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
