@@ -536,3 +536,77 @@ test('corporation contract items still to be read mark the valuation incomplete'
   assert.equal(r.status.contract_items_pending,1);assert.equal(r.status.degraded,true);
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('changing a corporation switch keeps the last valuation and the switches on screen',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  const service=netAssetValueService(db,corpEve(),{type},async()=>[]);
+  assert.equal((await service.compute(1,101)).nav.total,300);
+  saveNavCorporation(db,1,98000001,{wallets:true});
+  const during=service.read(1,101,{force:true});
+  assert.equal(during.nav.total,300,'the last valuation stays while the new one runs');
+
+
+
+  await service.wait(1);
+  const after=service.read(1,101);
+  assert.equal(after.nav.total,1800);
+  assert.equal(after.previous_settings,undefined);
+  const blank=netAssetValueView({nav:null,refreshing:true,corporations:after.corporations},helpers);
+  assert.match(blank,/data-wealth-corp="98000001"/,'switches show even before any valuation');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a corporation read over its time budget is Unavailable and the rest of the valuation saves',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  const eve=corpEve();eve.get=()=>new Promise(()=>{});
+  const service=netAssetValueService(db,eve,{type},async()=>[],{corpReadBudget:20});
+  saveNavCorporation(db,1,98000001,{wallets:true});
+  const result=await service.compute(1,101);
+  assert.equal(result.nav.total,300);
+  assert.equal(result.status.degraded,true);
+  assert.deepEqual(result.status.corporation_unavailable.map(u=>u.reason),['Still loading, will retry']);
+  assert.ok(service.read(1,101).nav,'the valuation was saved');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM nav_history').get().n,0);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('unexpected saved corporation data only makes that value Unavailable',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ try{
+  corpFixture(db);
+  const service=netAssetValueService(db,corpEve(),{type},async()=>[]);
+  saveNavCorporation(db,1,98000001,{wallets:true});
+  db.prepare("INSERT INTO nav_corp_data VALUES(98000001,'wallets','{}',?)").run(Date.now());
+  const result=await service.compute(1,101);
+  assert.equal(result.nav.total,300);
+  assert.equal(result.nav.characters.find(c=>c.corporation).unavailable.wallets,'Read failed: Unexpected corporation data');
+  assert.equal(result.status.degraded,true);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a failed valuation is reported on the page instead of waiting silently',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'tools-nav-')),db=openStore(dir);
+ const quiet=console.error;console.error=()=>{};
+ try{
+  corpFixture(db);
+  let fail=false;
+  db.prepare("UPDATE snapshots SET data=? WHERE character_id=101 AND kind='assets'").run(JSON.stringify({items:[{item_id:1,type_id:10,quantity:1,root_location_id:JITA_STATION}],locations:{}}));
+  const service=netAssetValueService(db,corpEve(),{type},async()=>[]);
+  const prepare=db.prepare.bind(db);db.prepare=sql=>{if(fail&&sql.startsWith('INSERT INTO nav_results'))throw Error('price service down');return prepare(sql);};
+  assert.ok((await service.compute(1,101)).nav);
+  fail=true;
+  service.read(1,101,{force:true});await service.wait(1);
+  const d=service.read(1,101);
+  assert.ok(d.nav,'the last good valuation stays');
+  assert.match(d.problem.message,/The last valuation failed: price service down/);
+  assert.match(netAssetValueView(d,helpers),/price service down/);
+  assert.match(netAssetValueView({...d,nav:null},helpers),/price service down/);
+  fail=false;
+  service.read(1,101,{force:true});await service.wait(1);
+  assert.equal(service.read(1,101).problem,null);
+ }finally{console.error=quiet;db.close();rmSync(dir,{recursive:true,force:true});}
+});

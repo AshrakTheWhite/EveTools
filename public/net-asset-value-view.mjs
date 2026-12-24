@@ -102,14 +102,21 @@ export function corporationsPanel(corporations,{esc=plain,table,section,row=()=>
 }
 
 export function netAssetValueView(d,{esc=plain,table,num,date,empty,chartMode='total',chartWidth=900,open={},filter={},altIds=new Set()}){
- if(!d?.nav)return d?.refreshing?empty('Valuing your pilots’ assets','The first run prices every item at Jita and can take a minute or two. This page updates by itself.')
-  :`${empty('No valuation yet','Sync your pilots, then value them.')}<div class="actions"><button data-wealth-refresh>Value now</button></div>`;
+ const problemNotice=d?.problem?.message?`<p class="notice">${esc(d.problem.message)}</p>`:'';
+ // Without a valuation the Corporations switches still show, so a setting can always be changed back.
+ if(!d?.nav){
+  const blankSection=key=>`data-wealth-section="${key}"${(open[key]??true)?' open':''}`;
+  return problemNotice+(d?.refreshing?empty('Valuing your pilots’ assets','The first run prices every item at Jita and can take a minute or two. This page updates by itself.')
+   :`${empty('No valuation yet','Sync your pilots, then value them.')}<div class="actions"><button data-wealth-refresh>Value now</button></div>`)+corporationsPanel(d?.corporations,{esc,table,section:blankSection});
+ }
  const nav=d.nav,s=d.status||{},imp=nav.implants||{},bp=nav.skipped?.blueprints||{originals:0,copies:0},excluded=Object.entries(nav.skipped?.excluded||{});
  const face=c=>`<span class="pilot-face"><img class="pilot-avatar" src="https://images.evetech.net/${c.corporation?'corporations':'characters'}/${Number(c.id)}/${c.corporation?'logo':'portrait'}?size=64" alt="" loading="lazy"><strong>${esc(c.name)}</strong>${c.corporation?' <span class="muted">· corporation</span>':''}</span>`;
  const pilotRows=nav.characters.filter(c=>!c.corporation),corpRows=nav.characters.filter(c=>c.corporation);
  const missing=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>!c.coverage?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
  const failed=pilotRows.map(c=>[c.name,COVERAGE.filter(([k])=>c.errors?.[k]).map(([,label])=>label)]).filter(([,labels])=>labels.length);
  const notices=[
+  d.previous_settings?`Showing the valuation from ${date(d.generated_at)}, before your latest corporation change${d.refreshing?'; the new one is being calculated':''}.`:'',
+  d.problem?.message||'',
   s.price_error&&!s.price_failures?`The latest Forge price pull failed; prices from ${date(s.prices_updated)} are used until the next pull.`:'',
   s.price_failures?`${num(s.price_failures)} item type${s.price_failures===1?'':'s'} could not be priced at Jita this time; those items are not counted and today’s history point was not saved.`:'',
   (s.missing_snapshots||[]).length?`No saved assets or wallet yet for ${s.missing_snapshots.join(', ')}. Sync those pilots; today’s history point was not saved.`:'',
